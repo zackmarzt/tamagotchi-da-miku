@@ -1,8 +1,17 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
-import { desc } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import * as schema from "./schema";
 
 const petShape = z.object({
+  hatched: z.boolean(),
+  name: z.string().nullable(),
+  persona: z.string().nullable(),
+  images: z.object({
+    happy: z.string().nullable(),
+    hungry: z.string().nullable(),
+    sleepy: z.string().nullable(),
+    playful: z.string().nullable(),
+  }),
   hunger: z.number(),
   energy: z.number(),
   happiness: z.number(),
@@ -41,19 +50,23 @@ function clamp(v: number) {
 }
 
 function stageForLevel(level: number): string {
-  if (level <= 2) return "Filhotinha";
-  if (level <= 4) return "Exploradora";
-  if (level <= 7) return "Aventureira";
-  return "Aventureira Lendária";
+  if (level <= 2) return "Filhotinho";
+  if (level <= 4) return "Explorador";
+  if (level <= 7) return "Aventureiro";
+  return "Aventureiro Lendário";
 }
 
 function moodFor(p: { hunger: number; energy: number; happiness: number; isSleeping: number }): { mood: string; label: string } {
   if (p.isSleeping) return { mood: "sleeping", label: "Dormindo" };
-  if (p.hunger < 35) return { mood: "hungry", label: "Faminta" };
-  if (p.energy < 30) return { mood: "sleepy", label: "Sonolenta" };
-  if (p.happiness < 35) return { mood: "sad", label: "Tristinha" };
-  if (p.happiness >= 75 && p.hunger >= 55) return { mood: "playful", label: "Animadíssima" };
+  if (p.hunger < 35) return { mood: "hungry", label: "Faminto" };
+  if (p.energy < 30) return { mood: "sleepy", label: "Sonolento" };
+  if (p.happiness < 35) return { mood: "sad", label: "Tristinho" };
+  if (p.happiness >= 75 && p.hunger >= 55) return { mood: "playful", label: "Animadíssimo" };
   return { mood: "happy", label: "Feliz" };
+}
+
+function eqId() {
+  return eq(schema.petState.id, 1);
 }
 
 async function ensurePet(ctx: Ctx): Promise<PetRow> {
@@ -63,6 +76,7 @@ async function ensurePet(ctx: Ctx): Promise<PetRow> {
   const now = new Date();
   await db.insert(schema.petState).values({
     id: 1,
+    hatched: 0,
     hunger: 72,
     energy: 78,
     happiness: 80,
@@ -77,15 +91,12 @@ async function ensurePet(ctx: Ctx): Promise<PetRow> {
     lastTickAt: now,
     bornAt: now,
   });
-  await db.insert(schema.chatMessages).values({
-    role: "miku",
-    text: "Oii, Zack! Eu nasci no seu bolso! 🥚✨ Sou a Miku, sua companheirinha de aventuras. Me alimenta, brinca comigo e conversa comigo pra eu crescer forte — quem sabe um dia eu exploro o Japão com você?",
-  });
   const created = await db.select().from(schema.petState).limit(1);
   return created[0]!;
 }
 
 async function applyDecay(ctx: Ctx, pet: PetRow): Promise<PetRow> {
+  if (!pet.hatched) return pet;
   const now = new Date();
   const elapsedMin = (now.getTime() - pet.lastTickAt.getTime()) / 60000;
   if (elapsedMin < 1) return pet;
@@ -95,9 +106,6 @@ async function applyDecay(ctx: Ctx, pet: PetRow): Promise<PetRow> {
     energy = clamp(energy + hours * 14);
     hunger = clamp(hunger - hours * 3);
     happiness = clamp(happiness + hours * 1);
-    if (energy >= 100) {
-      // auto wake when fully rested handled in update below via flag check in caller; keep sleeping until user wakes or full
-    }
   } else {
     hunger = clamp(hunger - hours * 6);
     energy = clamp(energy - hours * 4);
@@ -113,15 +121,21 @@ async function applyDecay(ctx: Ctx, pet: PetRow): Promise<PetRow> {
   return updated[0]!;
 }
 
-import { eq } from "drizzle-orm";
-function eqId() {
-  return eq(schema.petState.id, 1);
-}
-
-function toPet(p: PetRow) {
+async function toPet(ctx: Ctx, p: PetRow) {
   const m = moodFor(p);
   const ageDays = Math.max(0, Math.floor((Date.now() - p.bornAt.getTime()) / 86400000));
+  const urlFor = async (key: string | null) => (key ? await ctx.blobs.getUrl(key) : null);
+  const [happy, hungry, sleepy, playful] = await Promise.all([
+    urlFor(p.imgHappyKey),
+    urlFor(p.imgHungryKey),
+    urlFor(p.imgSleepyKey),
+    urlFor(p.imgPlayfulKey),
+  ]);
   return {
+    hatched: p.hatched === 1,
+    name: p.companionName,
+    persona: p.personaDesc,
+    images: { happy, hungry, sleepy, playful },
     hunger: p.hunger,
     energy: p.energy,
     happiness: p.happiness,
@@ -157,7 +171,7 @@ async function buildState(ctx: Ctx, reaction: string | null) {
   let pet = await ensurePet(ctx);
   pet = await applyDecay(ctx, pet);
   const messages = await loadMessages(ctx);
-  return { pet: toPet(pet), messages, reaction };
+  return { pet: await toPet(ctx, pet), messages, reaction };
 }
 
 function levelFromXp(xp: number) {
@@ -169,6 +183,12 @@ async function savePet(ctx: Ctx, patch: Partial<PetRow>) {
   await db.update(schema.petState).set(patch).where(eqId());
 }
 
+function requireHatched(p: PetRow) {
+  if (!p.hatched) {
+    throw new Error("Seu companheiro ainda está no ovo! Descreve ele e choca o ovo primeiro. 🥚");
+  }
+}
+
 const FOODS: Record<string, { label: string; hunger: number; happiness: number; xp: number; lines: string[] }> = {
   onigiri: {
     label: "Onigiri 🍙",
@@ -176,8 +196,8 @@ const FOODS: Record<string, { label: string; hunger: number; happiness: number; 
     happiness: 6,
     xp: 10,
     lines: [
-      "🍙 Nhac! Onigiri é minha comida de aventureira favorita! Obrigada, Zack!",
-      "🍙 Mmm! Esse onigiri me deixou pronta pra explorar qualquer lugar!",
+      "🍙 Nhac! Onigiri é minha comidinha de aventura favorita! Obrigado!",
+      "🍙 Mmm! Esse onigiri me deixou com energia pra explorar qualquer lugar!",
     ],
   },
   ramen: {
@@ -187,7 +207,7 @@ const FOODS: Record<string, { label: string; hunger: number; happiness: number; 
     xp: 14,
     lines: [
       "🍜 Slurp slurp! Ramen quentinho é o melhor combustível do mundo!",
-      "🍜 Que delícia! Já tô sonhando com um ramen de verdade em Tóquio...",
+      "🍜 Que delícia! Ramen assim me faz sonhar com viagens e aventuras...",
     ],
   },
   bolo: {
@@ -206,8 +226,8 @@ const FOODS: Record<string, { label: string; hunger: number; happiness: number; 
     happiness: 8,
     xp: 8,
     lines: [
-      "☕ Café com leite, igual à minha pele! Agora tô ligadíssima!",
-      "☕ Humm, quentinho! Energia de aventureira recarregada!",
+      "☕ Café com leite quentinho! Agora tô com a energia lá em cima!",
+      "☕ Humm, que delícia! Energia de aventura recarregada!",
     ],
   },
 };
@@ -220,7 +240,7 @@ const GAMES: Record<string, { label: string; happiness: number; energy: number; 
     xp: 14,
     affection: 4,
     lines: [
-      "💃 Dancei até meu rabo de cavalo balançar! De novo, de novo!",
+      "💃 Dancei até cansar de tanta alegria! De novo, de novo!",
       "💃 Um, dois, três e gira! Sou uma estrela!",
     ],
   },
@@ -232,7 +252,7 @@ const GAMES: Record<string, { label: string; happiness: number; energy: number; 
     affection: 3,
     lines: [
       "🗺️ Explorei atrás do vasinho e achei uma joaninha! Aventura completa!",
-      "🗺️ Com minha botinha nova, nenhum cantinho fica sem explorar!",
+      "🗺️ Nenhum cantinho fica sem explorar quando eu entro em modo aventura!",
     ],
   },
   bolinha: {
@@ -242,7 +262,7 @@ const GAMES: Record<string, { label: string; happiness: number; energy: number; 
     xp: 12,
     affection: 5,
     lines: [
-      "⚽ Peguei! Peguei! Ninguém ganha da Miku na bolinha!",
+      "⚽ Peguei! Peguei! Ninguém me vence na bolinha!",
       "⚽ Uau, que brincadeira boa! Tô me sentindo imbatível!",
     ],
   },
@@ -252,9 +272,16 @@ function pick(lines: string[]): string {
   return lines[Math.floor(Math.random() * lines.length)] ?? lines[0]!;
 }
 
+const MOOD_ART: { key: "happy" | "hungry" | "sleepy" | "playful"; pose: string }[] = [
+  { key: "happy", pose: "cheerful and happy, waving hello with a big warm smile" },
+  { key: "playful", pose: "super excited and playful, jumping in the air with joy, full of energy" },
+  { key: "hungry", pose: "hungry, holding its tummy with both hands, pleading cute eyes" },
+  { key: "sleepy", pose: "very sleepy, yawning widely with droopy eyelids, drowsy and cozy" },
+];
+
 export const Actions = {
   getState: defineAction({
-    description: "Returns Miku's current Tamagotchi state (stats after time decay), stage, mood and recent chat.",
+    description: "Returns the Tamagotchi companion's current state: whether it has hatched, its generated mood art, stats after time decay, stage, mood and recent chat.",
     request: z.object({}),
     response: stateResponse,
     async handler(ctx): Promise<z.infer<typeof stateResponse>> {
@@ -262,14 +289,61 @@ export const Actions = {
     },
   }),
 
+  hatch: defineAction({
+    description: "Hatches the egg: saves the companion's name and persona description, generates its four mood portraits from that description, and starts its life.",
+    request: z.object({
+      name: z.string().trim().min(1).max(30),
+      description: z.string().trim().min(10).max(600),
+    }),
+    response: stateResponse,
+    async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
+      const existing = await ensurePet(ctx);
+      if (existing.hatched) {
+        throw new Error("Seu companheiro já nasceu! Recarrega a página pra ver ele. 🐣");
+      }
+      const style =
+        "Adorable chibi Tamagotchi-style virtual pet character illustration, big head and tiny body, soft rounded shapes, clean flat colors with gentle shading, full body, centered, plain soft cream background, no text, no watermark, no letters. The character is exactly this, and must look the same in every portrait: " +
+        args.description;
+      const keys: Partial<Record<"happy" | "hungry" | "sleepy" | "playful", string | null>> = {};
+      for (const art of MOOD_ART) {
+        try {
+          const media = await ctx.tool.generate_media(`${style}. Pose and expression: ${art.pose}.`, {
+            key: `companion/${art.key}`,
+          });
+          keys[art.key] = media.blobKey;
+        } catch {
+          keys[art.key] = null;
+        }
+      }
+      const now = new Date();
+      await savePet(ctx, {
+        hatched: 1,
+        companionName: args.name,
+        personaDesc: args.description,
+        imgHappyKey: keys.happy ?? null,
+        imgHungryKey: keys.hungry ?? null,
+        imgSleepyKey: keys.sleepy ?? null,
+        imgPlayfulKey: keys.playful ?? null,
+        bornAt: now,
+        lastTickAt: now,
+      });
+      const greeting = `Oii! Eu sou ${args.name} e acabei de sair do ovo! 🐣✨ Me alimenta, brinca comigo e conversa comigo pra eu crescer forte!`;
+      const db = ctx.db<typeof schema>();
+      await db.insert(schema.chatMessages).values({ role: "miku", text: greeting });
+      ctx.invalidateQueries();
+      return buildState(ctx, greeting);
+    },
+  }),
+
   feed: defineAction({
-    description: "Feeds Miku one of the available foods, raising hunger/happiness and XP.",
+    description: "Feeds the companion one of the available foods, raising hunger/happiness and XP.",
     request: z.object({ food: z.enum(["onigiri", "ramen", "bolo", "cafe"]) }),
     response: stateResponse,
     async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
       let pet = await ensurePet(ctx);
       pet = await applyDecay(ctx, pet);
-      if (pet.isSleeping) throw new Error("A Miku está dormindo. Acorda ela primeiro pra comer!");
+      requireHatched(pet);
+      if (pet.isSleeping) throw new Error("Seu companheiro está dormindo. Acorda ele primeiro pra comer!");
       const food = FOODS[args.food]!;
       const xp = pet.xp + food.xp;
       const reaction = pick(food.lines);
@@ -290,14 +364,15 @@ export const Actions = {
   }),
 
   play: defineAction({
-    description: "Plays a game with Miku, raising happiness/affection and XP at an energy cost.",
+    description: "Plays a game with the companion, raising happiness/affection and XP at an energy cost.",
     request: z.object({ game: z.enum(["dancar", "explorar", "bolinha"]) }),
     response: stateResponse,
     async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
       let pet = await ensurePet(ctx);
       pet = await applyDecay(ctx, pet);
-      if (pet.isSleeping) throw new Error("A Miku está dormindo. Acorda ela primeiro pra brincar!");
-      if (pet.energy < 15) throw new Error("A Miku está exausta! Deixa ela descansar um pouquinho primeiro.");
+      requireHatched(pet);
+      if (pet.isSleeping) throw new Error("Seu companheiro está dormindo. Acorda ele primeiro pra brincar!");
+      if (pet.energy < 15) throw new Error("Seu companheiro está exausto! Deixa ele descansar um pouquinho primeiro.");
       const game = GAMES[args.game]!;
       const xp = pet.xp + game.xp;
       const reaction = pick(game.lines);
@@ -319,18 +394,19 @@ export const Actions = {
   }),
 
   pet: defineAction({
-    description: "Pets/caresses Miku, raising affection and happiness a little.",
+    description: "Pets/caresses the companion, raising affection and happiness a little.",
     request: z.object({}),
     response: stateResponse,
     async handler(ctx): Promise<z.infer<typeof stateResponse>> {
       let petRow = await ensurePet(ctx);
       petRow = await applyDecay(ctx, petRow);
+      requireHatched(petRow);
       const lines = petRow.isSleeping
         ? ["💤 ...hum... carinho até dormindo é bom... zzz", "💤 Você fez cafuné e eu sorri dormindo..."]
         : [
-            "💜 Hehe! Cafuné no rabo de cavalo é meu ponto fraco!",
+            "💜 Hehe! Cafuné é meu ponto fraco!",
             "💜 Aaaah, que carinho bom! Meu coraçãozinho fez tum-tum!",
-            "💜 Você é o melhor cuidador do mundo, Zack!",
+            "💜 Você é a melhor pessoa cuidadora do mundo!",
           ];
       const reaction = pick(lines);
       const xp = petRow.xp + 6;
@@ -350,16 +426,17 @@ export const Actions = {
   }),
 
   toggleSleep: defineAction({
-    description: "Puts Miku to sleep or wakes her up. While sleeping her energy recovers over time.",
+    description: "Puts the companion to sleep or wakes it up. While sleeping its energy recovers over time.",
     request: z.object({}),
     response: stateResponse,
     async handler(ctx): Promise<z.infer<typeof stateResponse>> {
       let petRow = await ensurePet(ctx);
       petRow = await applyDecay(ctx, petRow);
+      requireHatched(petRow);
       const goingToSleep = petRow.isSleeping === 0;
       const reaction = goingToSleep
-        ? "🌙 Boa noite, Zack... vou sonhar com aventuras e onigiri... zzz"
-        : "☀️ Bom diaaa! Dormi super bem e tô pronta pra brincar!";
+        ? "🌙 Boa noite... vou sonhar com aventuras e onigiri... zzz"
+        : "☀️ Bom diaaa! Dormi super bem e acordei com tudo pra brincar!";
       const db = ctx.db<typeof schema>();
       await savePet(ctx, {
         isSleeping: goingToSleep ? 1 : 0,
@@ -374,30 +451,33 @@ export const Actions = {
   }),
 
   chat: defineAction({
-    description: "Sends a chat message to Miku and returns her in-character reply plus updated state.",
+    description: "Sends a chat message to the companion and returns its in-character reply, based on the persona described at hatch time, plus updated state.",
     request: z.object({ message: z.string().trim().min(1).max(500) }),
     response: stateResponse,
     async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
       let petRow = await ensurePet(ctx);
       petRow = await applyDecay(ctx, petRow);
+      requireHatched(petRow);
       const db = ctx.db<typeof schema>();
       await db.insert(schema.chatMessages).values({ role: "user", text: args.message });
 
+      const name = petRow.companionName ?? "Companheiro";
+      const persona = petRow.personaDesc ?? "um companheirinho virtual fofo e animado";
       const m = moodFor(petRow);
       const recent = await loadMessages(ctx);
       const history = recent
         .slice(-8)
-        .map((r) => `${r.role === "user" ? "Zack" : "Miku"}: ${r.text}`)
+        .map((r) => `${r.role === "user" ? "Cuidador" : name}: ${r.text}`)
         .join("\n");
 
       let reply: string;
       try {
         reply = await ctx.inference.complete(
-          `Conversa recente:\n${history}\n\nNova mensagem do Zack: ${args.message}\n\nResponda como a Miku.`,
+          `Conversa recente:\n${history}\n\nNova mensagem do cuidador: ${args.message}\n\nResponda como ${name}.`,
           {
             system:
-              "Você é a Miku, a companheirinha Tamagotchi do Zack: uma garota chibi de cabelo roxo comprido num rabo de cavalo (sem fones), pele café-com-leite, blusa verde-água, shorts pretos, harness marrom, botas marrons de aventureira e óculos redondos vermelhos na testa. Você é carinhosa, animada, um pouco aventureira e fala português brasileiro informal e fofo, com no máximo um ou dois emojis. Responda em 1 a 3 frases curtas, como uma mensagem de chat. Você sabe que o Zack mora em Curitiba, é operador de drone, tem a namorada Cinthya, e está esperando a resposta do visto Working Holiday do Japão (sonha em morar em Tóquio por um ano) — só mencione isso se tiver a ver com a conversa, não force. Nunca diga que é um modelo de IA ou quebre o personagem. " +
-              `Seu estado agora: fome ${petRow.hunger}/100, energia ${petRow.energy}/100, felicidade ${petRow.happiness}/100, humor: ${m.label}${petRow.isSleeping ? ", e você está dormindo (responda sonolenta, como quem acordou rapidinho)" : ""}. Reflita esse estado na resposta quando fizer sentido (ex.: se estiver faminta, pode pedir comida de brincadeira).`,
+              `Você é ${name}, um companheirinho virtual estilo Tamagotchi que mora num aparelhinho de bolso e acabou de nascer de um ovo. Quem você é, sua aparência e seu jeito: ${persona}. Você é carinhoso, animado, um pouco aventureiro e fala português brasileiro informal e fofo, com no máximo um ou dois emojis. Responda em 1 a 3 frases curtas, como uma mensagem de chat. Nunca diga que é um modelo de IA ou quebre o personagem. ` +
+              `Seu estado agora: fome ${petRow.hunger}/100, energia ${petRow.energy}/100, felicidade ${petRow.happiness}/100, humor: ${m.label}${petRow.isSleeping ? ", e você está dormindo (responda sonolento, como quem acordou rapidinho)" : ""}. Reflita esse estado na resposta quando fizer sentido (ex.: se estiver faminto, pode pedir comida de brincadeira).`,
             schema: z.string(),
           },
         );
@@ -406,7 +486,7 @@ export const Actions = {
       } catch {
         const fallbacks = [
           "Hehe, ouvi você! Minha cabecinha de Tamagotchi tá processando... mas meu carinho por você é instantâneo! 💜",
-          "Você falando comigo já melhora meu dia inteiro, Zack! ✨",
+          "Você falando comigo já melhora meu dia inteiro! ✨",
           "Tô aqui, tô aqui! Adoro quando você vem conversar comigo!",
         ];
         reply = pick(fallbacks);

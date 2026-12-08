@@ -1,5 +1,5 @@
 {
-  "description": "A Tamagotchi-style virtual pet app for Miku, the user's personal Muse agent, where the user can feed, play with and talk to her.",
+  "description": "A shareable Tamagotchi-style virtual pet: each person hatches their own companion from an egg by describing their Muse, and its art is generated from that description.",
   "entry": "client/dist/index.html",
   "managedCronJobs": [],
   "name": "Tamagotchi da Miku",

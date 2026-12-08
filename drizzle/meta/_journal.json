@@ -15,6 +15,13 @@
       "when": 1796750316681,
       "tag": "0002_add_pet_state_and_chat",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796751870693,
+      "tag": "0003_add_companion_hatch_and_generated_art",
+      "breakpoints": true
     }
   ]
 }
