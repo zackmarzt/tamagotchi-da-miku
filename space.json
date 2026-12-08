@@ -1,0 +1,9 @@
+{
+  "description": "A Tamagotchi-style virtual pet app for Miku, the user's personal Muse agent, where the user can feed, play with and talk to her.",
+  "entry": "client/dist/index.html",
+  "managedCronJobs": [],
+  "name": "Tamagotchi da Miku",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "tamagotchi-da-miku"
+}
