@@ -114,11 +114,47 @@ function clamp(v: number) {
   return Math.max(0, Math.min(100, Math.round(v)));
 }
 
+// Growth stages. Each stage has its own set of mood portraits, generated
+// from the persona the player described at hatch time, so the companion
+// keeps its identity (hair, colors, style, features) while visibly growing.
+const STAGES = [
+  {
+    key: "filhotinho",
+    name: "Filhotinho",
+    growth:
+      "a tiny baby version of the character: very small, chubby and round, huge sparkling eyes, just hatched, innocent and extra cute",
+  },
+  {
+    key: "explorador",
+    name: "Explorador",
+    growth:
+      "the same character a little older, a curious young explorer kid: slightly bigger and braver, bright curious eyes, eager for small adventures",
+  },
+  {
+    key: "aventureiro",
+    name: "Aventureiro",
+    growth:
+      "the same character grown into a confident young adventurer: taller, braver posture, adventurous spirit, with explorer gear and details that match its personality",
+  },
+  {
+    key: "lendario",
+    name: "Aventureiro Lendário",
+    growth:
+      "the same character in its fully grown final form: a mature, confident legendary adventurer, experienced and majestic, the most grown-up version of itself",
+  },
+] as const;
+
+type StageKey = (typeof STAGES)[number]["key"];
+
+function stageIndexForLevel(level: number): number {
+  if (level <= 2) return 0;
+  if (level <= 4) return 1;
+  if (level <= 7) return 2;
+  return 3;
+}
+
 function stageForLevel(level: number): string {
-  if (level <= 2) return "Filhotinho";
-  if (level <= 4) return "Explorador";
-  if (level <= 7) return "Aventureiro";
-  return "Aventureiro Lendário";
+  return STAGES[stageIndexForLevel(level)]!.name;
 }
 
 function moodFor(p: { hunger: number; energy: number; happiness: number; isSleeping: number }): { mood: string; label: string } {
@@ -586,11 +622,18 @@ async function toPet(ctx: Ctx, p: PetRow, diary: Awaited<ReturnType<typeof loadD
   const ageDays = Math.max(0, Math.floor((Date.now() - p.bornAt.getTime()) / 86400000));
   const disc = parseDiscoveries(p.discoveries);
   const urlFor = async (key: string | null) => (key ? await ctx.blobs.getUrl(key) : null);
+  // Visual evolution: show the current stage's portraits; any mood that
+  // stage doesn't have falls back to the Filhotinho (hatch) portrait.
+  const artMap = parseStageArt(p);
+  const stageKey = STAGES[stageIndexForLevel(p.level)]!.key;
+  const curSet = artMap[stageKey];
+  const baseSet = artMap.filhotinho;
+  const keyFor = (mood: MoodKey) => curSet?.[mood] ?? baseSet?.[mood] ?? null;
   const [happy, hungry, sleepy, playful] = await Promise.all([
-    urlFor(p.imgHappyKey),
-    urlFor(p.imgHungryKey),
-    urlFor(p.imgSleepyKey),
-    urlFor(p.imgPlayfulKey),
+    urlFor(keyFor("happy")),
+    urlFor(keyFor("hungry")),
+    urlFor(keyFor("sleepy")),
+    urlFor(keyFor("playful")),
   ]);
   return {
     hatched: p.hatched === 1,
@@ -639,6 +682,29 @@ async function buildState(ctx: Ctx, reaction: string | null) {
   let pet = await ensurePet(ctx);
   pet = await applyDecay(ctx, pet);
   pet = await ensureDaily(ctx, pet);
+  if (pet.hatched && pet.personaDesc) {
+    // Visual evolution: the first time the companion is seen at a stage
+    // beyond Filhotinho, generate that stage's four mood portraits from its
+    // own hatch description — so a level-up visibly grows the pet, and a
+    // companion hatched before this feature existed gets the art matching
+    // its current stage. Runs once per stage; if every portrait fails,
+    // nothing is saved and the hatch art keeps showing (retry next visit).
+    const stageIdx = stageIndexForLevel(pet.level);
+    if (stageIdx > 0) {
+      const artMap = parseStageArt(pet);
+      const stageKey = STAGES[stageIdx]!.key;
+      if (!artMap[stageKey]) {
+        const set = await generateStageArt(ctx, pet.personaDesc, stageKey);
+        if (set.happy || set.hungry || set.sleepy || set.playful) {
+          artMap[stageKey] = set;
+          await savePet(ctx, { stageArt: JSON.stringify(artMap) });
+          const db = ctx.db<typeof schema>();
+          const refreshed = await db.select().from(schema.petState).limit(1);
+          pet = refreshed[0]!;
+        }
+      }
+    }
+  }
   if (pet.hatched) {
     // Companions hatched before the diary existed get their birth page
     // written retroactively, dated on the real hatch day.
@@ -870,6 +936,73 @@ const MOOD_ART: { key: "happy" | "hungry" | "sleepy" | "playful"; pose: string }
   { key: "sleepy", pose: "very sleepy, yawning widely with droopy eyelids, drowsy and cozy" },
 ];
 
+type MoodKey = "happy" | "hungry" | "sleepy" | "playful";
+type StageArtSet = Record<MoodKey, string | null>;
+type StageArtMap = Partial<Record<StageKey, StageArtSet>>;
+
+// Per-stage mood portraits live as JSON in the pet row's `stage_art` column:
+// { [stageKey]: { happy, hungry, sleepy, playful } } of blob keys. The
+// original hatch portraits (img_*_key columns) are the Filhotinho set and
+// act as the fallback for any mood a later stage failed to generate.
+function parseStageArt(p: PetRow): StageArtMap {
+  const map: StageArtMap = {};
+  if (p.stageArt) {
+    try {
+      const raw = JSON.parse(p.stageArt) as Record<string, unknown>;
+      for (const s of STAGES) {
+        const entry = raw[s.key];
+        if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+          const e = entry as Record<string, unknown>;
+          const str = (v: unknown) => (typeof v === "string" ? v : null);
+          const set: StageArtSet = {
+            happy: str(e.happy),
+            hungry: str(e.hungry),
+            sleepy: str(e.sleepy),
+            playful: str(e.playful),
+          };
+          if (set.happy || set.hungry || set.sleepy || set.playful) map[s.key] = set;
+        }
+      }
+    } catch {
+      // Corrupt JSON: fall through to the legacy hatch portraits.
+    }
+  }
+  if (!map.filhotinho && (p.imgHappyKey || p.imgHungryKey || p.imgSleepyKey || p.imgPlayfulKey)) {
+    map.filhotinho = {
+      happy: p.imgHappyKey,
+      hungry: p.imgHungryKey,
+      sleepy: p.imgSleepyKey,
+      playful: p.imgPlayfulKey,
+    };
+  }
+  return map;
+}
+
+// Generates the four mood portraits for one growth stage from the persona
+// described at hatch time. The prompt pins the character's identity and adds
+// the stage's growth description, so each player's own companion is what
+// grows — never a fixed character. A failed portrait stays null and the
+// client falls back to the previous stage's art / a mood emoji.
+async function generateStageArt(ctx: Ctx, description: string, stageKey: StageKey): Promise<StageArtSet> {
+  const stage = STAGES.find((s) => s.key === stageKey) ?? STAGES[0];
+  const style =
+    "Adorable chibi Tamagotchi-style virtual pet character illustration, big head and tiny body, soft rounded shapes, clean flat colors with gentle shading, full body, centered, plain soft cream background, no text, no watermark, no letters. The character is exactly this, and must keep the same identity — same hair, colors, outfit style and features — in every portrait: " +
+    description +
+    `. Growth stage: show ${stage.growth}.`;
+  const set: StageArtSet = { happy: null, hungry: null, sleepy: null, playful: null };
+  for (const art of MOOD_ART) {
+    try {
+      const media = await ctx.tool.generate_media(`${style} Pose and expression: ${art.pose}.`, {
+        key: `companion/${stageKey}-${art.key}`,
+      });
+      set[art.key] = media.blobKey;
+    } catch {
+      set[art.key] = null;
+    }
+  }
+  return set;
+}
+
 export const Actions = {
   getState: defineAction({
     description: "Returns the Tamagotchi companion's current state: whether it has hatched, its generated mood art, stats after time decay, stage, mood and recent chat.",
@@ -892,20 +1025,7 @@ export const Actions = {
       if (existing.hatched) {
         throw new Error("Seu companheiro já nasceu! Recarrega a página pra ver ele. 🐣");
       }
-      const style =
-        "Adorable chibi Tamagotchi-style virtual pet character illustration, big head and tiny body, soft rounded shapes, clean flat colors with gentle shading, full body, centered, plain soft cream background, no text, no watermark, no letters. The character is exactly this, and must look the same in every portrait: " +
-        args.description;
-      const keys: Partial<Record<"happy" | "hungry" | "sleepy" | "playful", string | null>> = {};
-      for (const art of MOOD_ART) {
-        try {
-          const media = await ctx.tool.generate_media(`${style}. Pose and expression: ${art.pose}.`, {
-            key: `companion/${art.key}`,
-          });
-          keys[art.key] = media.blobKey;
-        } catch {
-          keys[art.key] = null;
-        }
-      }
+      const keys = await generateStageArt(ctx, args.description, "filhotinho");
       const now = new Date();
       await savePet(ctx, {
         hatched: 1,
@@ -915,6 +1035,7 @@ export const Actions = {
         imgHungryKey: keys.hungry ?? null,
         imgSleepyKey: keys.sleepy ?? null,
         imgPlayfulKey: keys.playful ?? null,
+        stageArt: JSON.stringify({ filhotinho: keys } satisfies StageArtMap),
         missionsDate: todayKey(now),
         missionProgress: null,
         giftClaimed: 0,
@@ -1146,7 +1267,7 @@ export const Actions = {
           `Conversa recente:\n${history}\n\nNova mensagem do cuidador: ${args.message}\n\nResponda como ${name}.`,
           {
             system:
-              `Você é ${name}, um companheirinho virtual estilo Tamagotchi que mora num aparelhinho de bolso e acabou de nascer de um ovo. Quem você é, sua aparência e seu jeito: ${persona}. Você é carinhoso, animado, um pouco aventureiro e fala português brasileiro informal e fofo, com no máximo um ou dois emojis. Responda em 1 a 3 frases curtas, como uma mensagem de chat. Nunca diga que é um modelo de IA ou quebre o personagem. ` +
+              `Você é ${name}, um companheirinho virtual estilo Tamagotchi que mora num aparelhinho de bolso, nasceu de um ovo e cresce conforme é cuidado — seu estágio atual é ${stageForLevel(petRow.level)} (nível ${petRow.level}), e sua aparência já reflete esse crescimento. Quem você é, sua aparência e seu jeito: ${persona}. Você é carinhoso, animado, um pouco aventureiro e fala português brasileiro informal e fofo, com no máximo um ou dois emojis. Responda em 1 a 3 frases curtas, como uma mensagem de chat. Nunca diga que é um modelo de IA ou quebre o personagem. ` +
               `Seu estado agora: fome ${petRow.hunger}/100, energia ${petRow.energy}/100, felicidade ${petRow.happiness}/100, humor: ${m.label}${petRow.isSleeping ? ", e você está dormindo (responda sonolento, como quem acordou rapidinho)" : ""}. Reflita esse estado na resposta quando fizer sentido (ex.: se estiver faminto, pode pedir comida de brincadeira).`,
             schema: z.string(),
           },

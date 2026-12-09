@@ -43,6 +43,13 @@
       "when": 1796857685455,
       "tag": "0006_add_minigames_diary_and_discoveries_album",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796859504541,
+      "tag": "0007_add_stage_art_for_visual_evolution",
+      "breakpoints": true
     }
   ]
 }

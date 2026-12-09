@@ -9,6 +9,7 @@ export const petState = sqliteTable("pet_state", {
   imgHungryKey: text("img_hungry_key"),
   imgSleepyKey: text("img_sleepy_key"),
   imgPlayfulKey: text("img_playful_key"),
+  stageArt: text("stage_art"),
   hunger: integer("hunger").notNull().default(72),
   energy: integer("energy").notNull().default(78),
   happiness: integer("happiness").notNull().default(80),
