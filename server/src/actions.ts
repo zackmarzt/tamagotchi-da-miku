@@ -28,6 +28,23 @@ const petShape = z.object({
   totalChats: z.number(),
   bornAt: z.string(),
   ageDays: z.number(),
+  missions: z.object({
+    items: z.array(
+      z.object({
+        key: z.string(),
+        emoji: z.string(),
+        label: z.string(),
+        target: z.number(),
+        progress: z.number(),
+        done: z.boolean(),
+      }),
+    ),
+    allDone: z.boolean(),
+    giftClaimed: z.boolean(),
+    streak: z.number(),
+    bestStreak: z.number(),
+    totalGifts: z.number(),
+  }),
 });
 
 const messageShape = z.object({
@@ -67,6 +84,94 @@ function moodFor(p: { hunger: number; energy: number; happiness: number; isSleep
 
 function eqId() {
   return eq(schema.petState.id, 1);
+}
+
+type MissionKey = "feed" | "play" | "pet" | "chat" | "sleep";
+
+const MISSION_POOL: { key: MissionKey; emoji: string; label: string; target: number }[] = [
+  { key: "feed", emoji: "🍙", label: "Alimentar", target: 2 },
+  { key: "play", emoji: "🎮", label: "Brincar", target: 1 },
+  { key: "pet", emoji: "🤲", label: "Fazer carinho", target: 3 },
+  { key: "chat", emoji: "💬", label: "Conversar", target: 2 },
+  { key: "sleep", emoji: "🌙", label: "Colocar pra dormir", target: 1 },
+];
+
+const DAILY_GIFTS: { emoji: string; name: string }[] = [
+  { emoji: "🐚", name: "uma conchinha brilhante" },
+  { emoji: "🌸", name: "uma florzinha roxa" },
+  { emoji: "💌", name: "um bilhetinho carinhoso" },
+  { emoji: "🪨", name: "uma pedrinha em forma de coração" },
+  { emoji: "⭐", name: "uma estrelinha de papel" },
+  { emoji: "🍀", name: "um trevinho de quatro folhas" },
+  { emoji: "🪶", name: "uma peninha azul de passarinho" },
+];
+
+function todayKey(now = new Date()): string {
+  // Mission days follow the caretaker's local day (São Paulo).
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
+
+function dayDiff(fromKey: string, toKey: string): number {
+  const a = Date.parse(`${fromKey}T00:00:00Z`);
+  const b = Date.parse(`${toKey}T00:00:00Z`);
+  if (Number.isNaN(a) || Number.isNaN(b)) return 0;
+  return Math.round((b - a) / 86400000);
+}
+
+function missionsForDate(dateKey: string) {
+  const dayNum = Math.floor(Date.parse(`${dateKey}T00:00:00Z`) / 86400000);
+  const start = ((dayNum % MISSION_POOL.length) + MISSION_POOL.length) % MISSION_POOL.length;
+  return [0, 1, 3].map((off) => MISSION_POOL[(start + off) % MISSION_POOL.length]!);
+}
+
+function parseProgress(raw: string | null): Partial<Record<MissionKey, number>> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: Partial<Record<MissionKey, number>> = {};
+    for (const m of MISSION_POOL) {
+      const v = parsed[m.key];
+      if (typeof v === "number" && v > 0) out[m.key] = Math.floor(v);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function bumpProgress(pet: PetRow, key: MissionKey): string {
+  const progress = parseProgress(pet.missionProgress);
+  progress[key] = (progress[key] ?? 0) + 1;
+  return JSON.stringify(progress);
+}
+
+function missionsView(p: PetRow) {
+  const dateKey = p.missionsDate ?? todayKey();
+  const progress = parseProgress(p.missionProgress);
+  const items = missionsForDate(dateKey).map((m) => {
+    const done = (progress[m.key] ?? 0) >= m.target;
+    return {
+      key: m.key,
+      emoji: m.emoji,
+      label: m.label,
+      target: m.target,
+      progress: Math.min(progress[m.key] ?? 0, m.target),
+      done,
+    };
+  });
+  return {
+    items,
+    allDone: items.every((i) => i.done),
+    giftClaimed: p.giftClaimed === 1,
+    streak: p.visitStreak,
+    bestStreak: p.bestStreak,
+    totalGifts: p.totalGifts,
+  };
 }
 
 async function ensurePet(ctx: Ctx): Promise<PetRow> {
@@ -121,6 +226,38 @@ async function applyDecay(ctx: Ctx, pet: PetRow): Promise<PetRow> {
   return updated[0]!;
 }
 
+async function ensureDaily(ctx: Ctx, pet: PetRow): Promise<PetRow> {
+  if (!pet.hatched) return pet;
+  const today = todayKey();
+  if (pet.missionsDate === today && pet.lastVisitDate === today) return pet;
+  const patch: Partial<PetRow> = {};
+  if (pet.missionsDate !== today) {
+    patch.missionsDate = today;
+    patch.missionProgress = null;
+    patch.giftClaimed = 0;
+  }
+  if (pet.lastVisitDate !== today) {
+    let streak = pet.visitStreak;
+    if (!pet.lastVisitDate) {
+      streak = Math.max(1, streak);
+    } else {
+      const gap = dayDiff(pet.lastVisitDate, today);
+      // Gentle streak: a visit today or after a single missed day keeps the
+      // sequence growing; longer gaps simply pause it — it never resets.
+      if (gap === 1 || gap === 2) streak = streak + 1;
+      else if (gap <= 0) streak = Math.max(1, streak);
+    }
+    patch.visitStreak = streak;
+    patch.bestStreak = Math.max(pet.bestStreak, streak);
+    patch.lastVisitDate = today;
+  }
+  if (Object.keys(patch).length === 0) return pet;
+  await savePet(ctx, patch);
+  const db = ctx.db<typeof schema>();
+  const updated = await db.select().from(schema.petState).limit(1);
+  return updated[0]!;
+}
+
 async function toPet(ctx: Ctx, p: PetRow) {
   const m = moodFor(p);
   const ageDays = Math.max(0, Math.floor((Date.now() - p.bornAt.getTime()) / 86400000));
@@ -152,6 +289,7 @@ async function toPet(ctx: Ctx, p: PetRow) {
     totalChats: p.totalChats,
     bornAt: p.bornAt.toISOString(),
     ageDays,
+    missions: missionsView(p),
   };
 }
 
@@ -170,6 +308,7 @@ async function loadMessages(ctx: Ctx) {
 async function buildState(ctx: Ctx, reaction: string | null) {
   let pet = await ensurePet(ctx);
   pet = await applyDecay(ctx, pet);
+  pet = await ensureDaily(ctx, pet);
   const messages = await loadMessages(ctx);
   return { pet: await toPet(ctx, pet), messages, reaction };
 }
@@ -324,6 +463,12 @@ export const Actions = {
         imgHungryKey: keys.hungry ?? null,
         imgSleepyKey: keys.sleepy ?? null,
         imgPlayfulKey: keys.playful ?? null,
+        missionsDate: todayKey(now),
+        missionProgress: null,
+        giftClaimed: 0,
+        visitStreak: 1,
+        bestStreak: 1,
+        lastVisitDate: todayKey(now),
         bornAt: now,
         lastTickAt: now,
       });
@@ -342,6 +487,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
       let pet = await ensurePet(ctx);
       pet = await applyDecay(ctx, pet);
+      pet = await ensureDaily(ctx, pet);
       requireHatched(pet);
       if (pet.isSleeping) throw new Error("Seu companheiro está dormindo. Acorda ele primeiro pra comer!");
       const food = FOODS[args.food]!;
@@ -354,6 +500,7 @@ export const Actions = {
         xp,
         level: levelFromXp(xp),
         totalFeeds: pet.totalFeeds + 1,
+        missionProgress: bumpProgress(pet, "feed"),
         lastFedAt: new Date(),
         lastTickAt: new Date(),
       });
@@ -370,6 +517,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
       let pet = await ensurePet(ctx);
       pet = await applyDecay(ctx, pet);
+      pet = await ensureDaily(ctx, pet);
       requireHatched(pet);
       if (pet.isSleeping) throw new Error("Seu companheiro está dormindo. Acorda ele primeiro pra brincar!");
       if (pet.energy < 15) throw new Error("Seu companheiro está exausto! Deixa ele descansar um pouquinho primeiro.");
@@ -384,6 +532,7 @@ export const Actions = {
         xp,
         level: levelFromXp(xp),
         totalPlays: pet.totalPlays + 1,
+        missionProgress: bumpProgress(pet, "play"),
         lastPlayedAt: new Date(),
         lastTickAt: new Date(),
       });
@@ -400,6 +549,7 @@ export const Actions = {
     async handler(ctx): Promise<z.infer<typeof stateResponse>> {
       let petRow = await ensurePet(ctx);
       petRow = await applyDecay(ctx, petRow);
+      petRow = await ensureDaily(ctx, petRow);
       requireHatched(petRow);
       const lines = petRow.isSleeping
         ? ["💤 ...hum... carinho até dormindo é bom... zzz", "💤 Você fez cafuné e eu sorri dormindo..."]
@@ -417,6 +567,7 @@ export const Actions = {
         xp,
         level: levelFromXp(xp),
         totalPets: petRow.totalPets + 1,
+        missionProgress: bumpProgress(petRow, "pet"),
         lastTickAt: new Date(),
       });
       await db.insert(schema.chatMessages).values({ role: "miku", text: reaction });
@@ -432,6 +583,7 @@ export const Actions = {
     async handler(ctx): Promise<z.infer<typeof stateResponse>> {
       let petRow = await ensurePet(ctx);
       petRow = await applyDecay(ctx, petRow);
+      petRow = await ensureDaily(ctx, petRow);
       requireHatched(petRow);
       const goingToSleep = petRow.isSleeping === 0;
       const reaction = goingToSleep
@@ -442,6 +594,7 @@ export const Actions = {
         isSleeping: goingToSleep ? 1 : 0,
         energy: goingToSleep ? petRow.energy : clamp(petRow.energy + 10),
         happiness: clamp(petRow.happiness + (goingToSleep ? 0 : 6)),
+        missionProgress: goingToSleep ? bumpProgress(petRow, "sleep") : petRow.missionProgress,
         lastTickAt: new Date(),
       });
       await db.insert(schema.chatMessages).values({ role: "miku", text: reaction });
@@ -457,6 +610,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
       let petRow = await ensurePet(ctx);
       petRow = await applyDecay(ctx, petRow);
+      petRow = await ensureDaily(ctx, petRow);
       requireHatched(petRow);
       const db = ctx.db<typeof schema>();
       await db.insert(schema.chatMessages).values({ role: "user", text: args.message });
@@ -500,10 +654,47 @@ export const Actions = {
         xp,
         level: levelFromXp(xp),
         totalChats: petRow.totalChats + 1,
+        missionProgress: bumpProgress(petRow, "chat"),
         lastTickAt: new Date(),
       });
       ctx.invalidateQueries();
       return buildState(ctx, reply);
+    },
+  }),
+
+  claimGift: defineAction({
+    description: "Opens the daily gift once all three of today's missions are complete, granting bonus XP, affection and a surprise keepsake.",
+    request: z.object({}),
+    response: stateResponse,
+    async handler(ctx): Promise<z.infer<typeof stateResponse>> {
+      let petRow = await ensurePet(ctx);
+      petRow = await applyDecay(ctx, petRow);
+      petRow = await ensureDaily(ctx, petRow);
+      requireHatched(petRow);
+      const view = missionsView(petRow);
+      if (!view.allDone) {
+        throw new Error("O presente só abre quando as 3 missõezinhas de hoje estiverem completas! 🎁");
+      }
+      if (view.giftClaimed) {
+        throw new Error("Você já abriu o presente de hoje! Amanhã tem outro esperando. 🎁");
+      }
+      const gift = DAILY_GIFTS[Math.floor(Math.random() * DAILY_GIFTS.length)]!;
+      const name = petRow.companionName ?? "Seu companheiro";
+      const reaction = `🎁 ${gift.emoji} Abrimos o presente do dia e dentro tinha ${gift.name}! ${name} guardou com todo carinho. +25 XP de presente!`;
+      const xp = petRow.xp + 25;
+      const db = ctx.db<typeof schema>();
+      await savePet(ctx, {
+        xp,
+        level: levelFromXp(xp),
+        affection: clamp(petRow.affection + 6),
+        happiness: clamp(petRow.happiness + 8),
+        giftClaimed: 1,
+        totalGifts: petRow.totalGifts + 1,
+        lastTickAt: new Date(),
+      });
+      await db.insert(schema.chatMessages).values({ role: "miku", text: reaction });
+      ctx.invalidateQueries();
+      return buildState(ctx, reaction);
     },
   }),
 } satisfies ActionsModule;

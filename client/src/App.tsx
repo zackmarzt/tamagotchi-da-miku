@@ -88,6 +88,9 @@ export function App() {
   const [hatchError, setHatchError] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const bubbleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Only scroll to the chat when the caretaker actually sends a message —
+  // care buttons (feed/play/pet/sleep/gift) must never yank the page down.
+  const pendingChatScroll = useRef(false);
 
   const state = useQuery({
     queryKey: ["pet-state"],
@@ -99,6 +102,8 @@ export function App() {
   const messages = state.data?.messages ?? [];
 
   useEffect(() => {
+    if (!pendingChatScroll.current) return;
+    pendingChatScroll.current = false;
     chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [messages.length]);
 
@@ -162,10 +167,18 @@ export function App() {
       setChatError(null);
       showReaction(null, ["💬"]);
     },
-    onError: (e) => setChatError(e instanceof Error ? e.message : "A mensagem não foi. Tenta de novo!"),
+    onError: (e) => {
+      pendingChatScroll.current = false;
+      setChatError(e instanceof Error ? e.message : "A mensagem não foi. Tenta de novo!");
+    },
+  });
+  const giftMut = useMutation({
+    mutationFn: async () => await api.claimGift({}),
+    onSuccess: (data) => applyResult(data, ["🎁", "✨", "💜"]),
+    onError: (e) => setActionError(e instanceof Error ? e.message : "Não deu pra abrir o presente agora. Tenta de novo!"),
   });
 
-  const busy = feedMut.isPending || playMut.isPending || petMut.isPending || sleepMut.isPending;
+  const busy = feedMut.isPending || playMut.isPending || petMut.isPending || sleepMut.isPending || giftMut.isPending;
 
   function onSendChat(ev: FormEvent) {
     ev.preventDefault();
@@ -175,6 +188,7 @@ export function App() {
       return;
     }
     setChatText("");
+    pendingChatScroll.current = true;
     chatMut.mutate(msg);
   }
 
@@ -518,6 +532,59 @@ export function App() {
           <p className="mt-2 text-center text-xs text-[var(--dim)]">
             Cuidados até hoje: {pet.totalFeeds} comidinhas · {pet.totalPlays} brincadeiras · {pet.totalPets} carinhos · {pet.totalChats} conversas
           </p>
+        </section>
+
+        {/* Daily missions */}
+        <section aria-label={`Missões de hoje de ${petName}`} className="mt-6">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg font-bold text-[var(--text)]">🎯 Missões de hoje</h2>
+            <span
+              className="font-display rounded-full bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] shadow-sm"
+              title="Sua sequência de dias cuidando — ela nunca zera se você faltar um dia"
+            >
+              💛 {pet.missions.streak} {pet.missions.streak === 1 ? "dia" : "dias"} de cuidado
+            </span>
+          </div>
+          <div className="mt-2 rounded-3xl bg-[var(--surface)] p-3 shadow-sm ring-1 ring-[var(--border)]">
+            <ul className="space-y-2">
+              {pet.missions.items.map((m) => (
+                <li
+                  key={m.key}
+                  className={`flex items-center gap-3 rounded-2xl px-3 py-2.5 ${
+                    m.done ? "bg-emerald-50 dark:bg-emerald-950/40" : "bg-[var(--space-surface-alt)]"
+                  }`}
+                >
+                  <span className="text-2xl" aria-hidden>{m.done ? "✅" : m.emoji}</span>
+                  <span className="font-display flex-1 text-sm font-semibold text-[var(--text)]">
+                    {m.label} {m.target} {m.target === 1 ? "vez" : "vezes"}
+                  </span>
+                  <span className={`font-display text-sm font-bold ${m.done ? "text-emerald-600 dark:text-emerald-400" : "text-[var(--dim)]"}`}>
+                    {m.progress}/{m.target}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {pet.missions.allDone && !pet.missions.giftClaimed ? (
+              <button
+                type="button"
+                aria-label={`Abrir o presente do dia de ${petName}`}
+                disabled={giftMut.isPending}
+                onClick={() => giftMut.mutate()}
+                className="font-display anim-wiggle mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-6 text-base font-bold text-[var(--on-accent)] shadow transition active:scale-[0.98] disabled:opacity-70"
+              >
+                🎁 Abrir o presente do dia!
+              </button>
+            ) : pet.missions.giftClaimed ? (
+              <p className="mt-3 rounded-2xl bg-[#ede9fe] px-4 py-3 text-center text-sm font-medium text-[#2e1065] dark:bg-[#372b63] dark:text-[#ede9fe]">
+                🎁 Presente de hoje aberto! Amanhã tem outro esperando por vocês.
+                {pet.missions.totalGifts > 1 ? ` (${pet.missions.totalGifts} presentes abertos até hoje)` : ""}
+              </p>
+            ) : (
+              <p className="mt-3 text-center text-xs leading-relaxed text-[var(--dim)]">
+                Complete as 3 missõezinhas pra abrir o presente do dia 🎁 Sem pressa e sem castigo: se hoje não der, amanhã tem missões novinhas — e sua sequência de cuidado nunca zera por uma falta. 💛
+              </p>
+            )}
+          </div>
         </section>
 
         {/* Chat */}
