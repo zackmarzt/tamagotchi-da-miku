@@ -76,6 +76,254 @@ type Particle = { id: number; emoji: string; left: number; delay: number };
 
 let particleSeq = 0;
 
+const MEMORY_EMOJIS = ["🍙", "🍜", "🍰", "🍦"];
+
+function memoryStars(moves: number, seconds: number): number {
+  return moves <= 7 && seconds <= 90 ? 3 : moves <= 11 ? 2 : 1;
+}
+
+function catchStars(score: number): number {
+  return score >= 18 ? 3 : score >= 11 ? 2 : score >= 5 ? 1 : 0;
+}
+
+function StarRow({ stars }: { stars: number }) {
+  return (
+    <span className="text-2xl" aria-label={`${stars} de 3 estrelas`}>
+      {"⭐".repeat(stars)}
+      <span className="opacity-30">{"⭐".repeat(3 - stars)}</span>
+    </span>
+  );
+}
+
+function MemoryGame({
+  petName,
+  onDone,
+  onClose,
+}: {
+  petName: string;
+  onDone: (r: { moves: number; seconds: number }) => void;
+  onClose: () => void;
+}) {
+  const [deck] = useState(() => {
+    const cards = [...MEMORY_EMOJIS, ...MEMORY_EMOJIS].map((emoji, i) => ({ id: i, emoji }));
+    for (let i = cards.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [cards[i], cards[j]] = [cards[j]!, cards[i]!];
+    }
+    return cards;
+  });
+  const [open, setOpen] = useState<number[]>([]);
+  const [matched, setMatched] = useState<Set<string>>(new Set());
+  const [moves, setMoves] = useState(0);
+  const [seconds, setSeconds] = useState(0);
+  const [finished, setFinished] = useState(false);
+  const startedAt = useRef(Date.now());
+  const lock = useRef(false);
+  const sent = useRef(false);
+
+  useEffect(() => {
+    if (finished) return;
+    const t = setInterval(() => setSeconds(Math.floor((Date.now() - startedAt.current) / 1000)), 500);
+    return () => clearInterval(t);
+  }, [finished]);
+
+  function flip(idx: number) {
+    if (finished || lock.current) return;
+    const card = deck[idx]!;
+    if (open.includes(idx) || matched.has(card.emoji)) return;
+    const next = [...open, idx];
+    setOpen(next);
+    if (next.length === 2) {
+      const newMoves = moves + 1;
+      setMoves(newMoves);
+      const [a, b] = next;
+      if (deck[a!]!.emoji === deck[b!]!.emoji) {
+        const nm = new Set(matched);
+        nm.add(card.emoji);
+        setMatched(nm);
+        setOpen([]);
+        if (nm.size === MEMORY_EMOJIS.length) {
+          const secs = Math.floor((Date.now() - startedAt.current) / 1000);
+          setSeconds(secs);
+          setFinished(true);
+          if (!sent.current) {
+            sent.current = true;
+            onDone({ moves: newMoves, seconds: secs });
+          }
+        }
+      } else {
+        lock.current = true;
+        setTimeout(() => {
+          setOpen([]);
+          lock.current = false;
+        }, 750);
+      }
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4" role="dialog" aria-modal="true" aria-label="Jogo da memória">
+      <div className="w-full max-w-sm rounded-3xl bg-[var(--surface)] p-4 shadow-xl">
+        <div className="flex items-center justify-between">
+          <h3 className="font-display text-lg font-bold text-[var(--text)]">🧠 Jogo da memória</h3>
+          <button type="button" aria-label="Fechar mini-jogo" onClick={onClose} className="font-display flex h-10 w-10 items-center justify-center rounded-full bg-[var(--space-surface-alt)] text-lg text-[var(--text)]">
+            ✕
+          </button>
+        </div>
+        <p className="mt-1 text-sm text-[var(--dim)]">
+          Ache os 4 pares de comidinhas de {petName}! Movimentos: <strong>{moves}</strong> · Tempo: <strong>{seconds}s</strong>
+        </p>
+        <div className="mt-3 grid grid-cols-4 gap-2">
+          {deck.map((card, idx) => {
+            const faceUp = open.includes(idx) || matched.has(card.emoji);
+            return (
+              <button
+                key={card.id}
+                type="button"
+                aria-label={faceUp ? `Carta ${card.emoji}` : "Carta virada"}
+                onClick={() => flip(idx)}
+                className={`flex h-16 items-center justify-center rounded-2xl text-3xl shadow-sm transition ${
+                  matched.has(card.emoji)
+                    ? "bg-emerald-100 dark:bg-emerald-900/50"
+                    : faceUp
+                      ? "bg-[#ede9fe] dark:bg-[#372b63]"
+                      : "bg-[var(--accent)]"
+                }`}
+              >
+                {faceUp ? card.emoji : "💜"}
+              </button>
+            );
+          })}
+        </div>
+        {finished ? (
+          <div className="mt-4 text-center">
+            <StarRow stars={memoryStars(moves, seconds)} />
+            <p className="font-display mt-1 text-sm font-semibold text-[var(--text)]">
+              Você achou todos os pares em {moves} movimentos! A recompensa já caiu na telinha do {petName}. 🎉
+            </p>
+            <button type="button" onClick={onClose} className="font-display mt-3 min-h-11 w-full rounded-full bg-[var(--accent)] px-6 font-bold text-[var(--on-accent)]">
+              Voltar pro {petName}
+            </button>
+          </div>
+        ) : (
+          <p className="mt-3 text-center text-xs text-[var(--dim)]">Menos movimentos = mais estrelas ⭐⭐⭐</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type FallingItem = { id: number; emoji: string; good: boolean; left: number; dur: number };
+
+const CATCH_GOOD = ["🍙", "🍜", "🍰", "🍦", "🍓"];
+const CATCH_BAD = ["🪨", "🧦"];
+
+function CatchGame({
+  petName,
+  onDone,
+  onClose,
+}: {
+  petName: string;
+  onDone: (r: { score: number }) => void;
+  onClose: () => void;
+}) {
+  const [items, setItems] = useState<FallingItem[]>([]);
+  const [score, setScore] = useState(0);
+  const [timeLeft, setTimeLeft] = useState(30);
+  const [finished, setFinished] = useState(false);
+  const idRef = useRef(0);
+  const scoreRef = useRef(0);
+  const sent = useRef(false);
+
+  useEffect(() => {
+    const spawn = setInterval(() => {
+      const good = Math.random() < 0.72;
+      const item: FallingItem = {
+        id: ++idRef.current,
+        emoji: good
+          ? CATCH_GOOD[Math.floor(Math.random() * CATCH_GOOD.length)]!
+          : CATCH_BAD[Math.floor(Math.random() * CATCH_BAD.length)]!,
+        good,
+        left: 4 + Math.random() * 84,
+        dur: 1500 + Math.random() * 900,
+      };
+      setItems((prev) => [...prev.slice(-14), item]);
+      setTimeout(() => setItems((prev) => prev.filter((i) => i.id !== item.id)), item.dur + 60);
+    }, 620);
+    const clock = setInterval(() => {
+      setTimeLeft((t) => {
+        if (t <= 1) {
+          clearInterval(spawn);
+          clearInterval(clock);
+          setFinished(true);
+          if (!sent.current) {
+            sent.current = true;
+            onDone({ score: scoreRef.current });
+          }
+          return 0;
+        }
+        return t - 1;
+      });
+    }, 1000);
+    return () => {
+      clearInterval(spawn);
+      clearInterval(clock);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function tap(item: FallingItem) {
+    if (finished) return;
+    setItems((prev) => prev.filter((i) => i.id !== item.id));
+    const next = item.good ? scoreRef.current + 1 : Math.max(0, scoreRef.current - 2);
+    scoreRef.current = next;
+    setScore(next);
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4" role="dialog" aria-modal="true" aria-label="Pega-petisco">
+      <div className="w-full max-w-sm rounded-3xl bg-[var(--surface)] p-4 shadow-xl">
+        <div className="flex items-center justify-between">
+          <h3 className="font-display text-lg font-bold text-[var(--text)]">🍙 Pega-petisco</h3>
+          <button type="button" aria-label="Fechar mini-jogo" onClick={onClose} className="font-display flex h-10 w-10 items-center justify-center rounded-full bg-[var(--space-surface-alt)] text-lg text-[var(--text)]">
+            ✕
+          </button>
+        </div>
+        <p className="mt-1 text-sm text-[var(--dim)]">
+          Toque nos petiscos gostosos de {petName} e desvie da pedra 🪨 e da meia 🧦 (−2)! Tempo: <strong>{timeLeft}s</strong> · Pontos: <strong>{score}</strong>
+        </p>
+        <div className="relative mt-3 h-[320px] overflow-hidden rounded-3xl bg-[#ede9fe] dark:bg-[#221a3f]">
+          {items.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-label={item.good ? `Pegar ${item.emoji}` : `Desviar de ${item.emoji}`}
+              onClick={() => tap(item)}
+              className="anim-fall absolute top-0 flex h-12 w-12 items-center justify-center rounded-full text-3xl"
+              style={{ left: `${item.left}%`, animationDuration: `${item.dur}ms` }}
+            >
+              {item.emoji}
+            </button>
+          ))}
+          {finished && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center bg-white/80 p-4 text-center dark:bg-[#17122b]/85">
+              <StarRow stars={catchStars(score)} />
+              <p className="font-display mt-2 text-base font-bold text-[var(--text)]">
+                Você pegou {score} petiscos!
+              </p>
+              <p className="text-sm text-[var(--dim)]">A recompensa já caiu na telinha do {petName}. 🎉</p>
+              <button type="button" onClick={onClose} className="font-display mt-3 min-h-11 rounded-full bg-[var(--accent)] px-6 font-bold text-[var(--on-accent)]">
+                Voltar pro {petName}
+              </button>
+            </div>
+          )}
+        </div>
+        {!finished && <p className="mt-3 text-center text-xs text-[var(--dim)]">18+ petiscos = ⭐⭐⭐ · 11+ = ⭐⭐ · 5+ = ⭐</p>}
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   const queryClient = useQueryClient();
   const [bubble, setBubble] = useState<string | null>(null);
@@ -86,6 +334,9 @@ export function App() {
   const [hatchName, setHatchName] = useState("");
   const [hatchDesc, setHatchDesc] = useState("");
   const [hatchError, setHatchError] = useState<string | null>(null);
+  const [minigame, setMinigame] = useState<"memoria" | "petisco" | null>(null);
+  const [cardBusy, setCardBusy] = useState(false);
+  const [cardError, setCardError] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const bubbleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Only scroll to the chat when the caretaker actually sends a message —
@@ -141,7 +392,7 @@ export function App() {
     onError: (e) => setHatchError(e instanceof Error ? e.message : "Não deu pra chocar o ovo agora. Tenta de novo!"),
   });
   const feedMut = useMutation({
-    mutationFn: async (food: "onigiri" | "ramen" | "bolo" | "cafe") => await api.feed({ food }),
+    mutationFn: async (food: "onigiri" | "ramen" | "bolo" | "cafe" | "sorvete" | "pizza" | "pipoca" | "cha") => await api.feed({ food }),
     onSuccess: (data) => applyResult(data, ["🍙", "💜", "✨"]),
     onError: (e) => setActionError(e instanceof Error ? e.message : "Não deu pra alimentar agora. Tenta de novo!"),
   });
@@ -177,8 +428,25 @@ export function App() {
     onSuccess: (data) => applyResult(data, ["🎁", "✨", "💜"]),
     onError: (e) => setActionError(e instanceof Error ? e.message : "Não deu pra abrir o presente agora. Tenta de novo!"),
   });
+  const buyMut = useMutation({
+    mutationFn: async (key: string) => await api.buyItem({ key }),
+    onSuccess: (data) => applyResult(data, ["🛍️", "🪙", "✨"]),
+    onError: (e) => setActionError(e instanceof Error ? e.message : "Não deu pra comprar agora. Tenta de novo!"),
+  });
+  const equipMut = useMutation({
+    mutationFn: async (key: string | null) => await api.equipItem({ key }),
+    onSuccess: (data) => applyResult(data, ["✨", "💜"]),
+    onError: (e) => setActionError(e instanceof Error ? e.message : "Não deu pra trocar o acessório agora."),
+  });
+  const minigameMut = useMutation({
+    mutationFn: async (input: { game: "memoria" | "petisco"; score: number; moves: number; seconds: number }) =>
+      await api.playMinigame(input),
+    onSuccess: (data) => applyResult(data, ["⭐", "🎮", "💜"]),
+    onError: (e) => setActionError(e instanceof Error ? e.message : "Não deu pra contar o resultado do mini-jogo agora."),
+  });
 
-  const busy = feedMut.isPending || playMut.isPending || petMut.isPending || sleepMut.isPending || giftMut.isPending;
+  const busy =
+    feedMut.isPending || playMut.isPending || petMut.isPending || sleepMut.isPending || giftMut.isPending || buyMut.isPending || equipMut.isPending || minigameMut.isPending;
 
   function onSendChat(ev: FormEvent) {
     ev.preventDefault();
@@ -322,6 +590,96 @@ export function App() {
   const xpInLevel = pet.xp % 60;
   const bubbleText = bubble ?? MOOD_PHRASES[pet.mood] ?? MOOD_PHRASES.happy;
 
+  async function downloadCard() {
+    const p = pet;
+    if (!p) return;
+    setCardError(null);
+    setCardBusy(true);
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = 640;
+      canvas.height = 820;
+      const g = canvas.getContext("2d");
+      if (!g) throw new Error("no 2d context");
+      const grad = g.createLinearGradient(0, 0, 0, 820);
+      grad.addColorStop(0, "#a78bfa");
+      grad.addColorStop(1, "#5b21b6");
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 640, 820);
+      g.beginPath();
+      g.roundRect(36, 36, 568, 748, 36);
+      g.fillStyle = "#ffffff";
+      g.fill();
+      if (img.src) {
+        const im = new Image();
+        await new Promise<void>((resolve, reject) => {
+          im.onload = () => resolve();
+          im.onerror = () => reject(new Error("image"));
+          im.src = img.src!;
+        });
+        const box = { x: 120, y: 64, w: 400, h: 360 };
+        const scale = Math.min(box.w / im.naturalWidth, box.h / im.naturalHeight);
+        const w = im.naturalWidth * scale;
+        const h = im.naturalHeight * scale;
+        g.drawImage(im, box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h);
+      } else {
+        g.font = "180px sans-serif";
+        g.textAlign = "center";
+        g.fillText(MOOD_EMOJI[p.mood] ?? "😊", 320, 320);
+      }
+      g.fillStyle = "#241b3a";
+      g.textAlign = "center";
+      g.font = "700 52px Fredoka, sans-serif";
+      g.fillText(petName, 320, 486);
+      g.font = "600 30px Fredoka, sans-serif";
+      g.fillStyle = "#7c3aed";
+      g.fillText(`${p.stage} · Nível ${p.level}`, 320, 534);
+      g.font = "500 26px Fredoka, sans-serif";
+      g.fillStyle = "#4c4370";
+      const ageLine =
+        p.ageDays === 0 ? "Nasceu hoje! 🥚" : p.ageDays === 1 ? "1 dia de vida" : `${p.ageDays} dias de vida`;
+      g.fillText(`${ageLine} · Humor: ${p.moodLabel} · ❤️ ${p.affection}%`, 320, 578);
+      // Wrap the mood phrase into up to 3 lines.
+      g.font = "italic 500 27px Fredoka, sans-serif";
+      g.fillStyle = "#241b3a";
+      const words = (bubbleText ?? "").replace(/[^\p{L}\p{N}\p{P}\p{S}\s]/gu, "").split(/\s+/);
+      const lines: string[] = [];
+      let line = "";
+      for (const w of words) {
+        const test = line ? `${line} ${w}` : w;
+        if (g.measureText(test).width > 480 && line) {
+          lines.push(line);
+          line = w;
+        } else {
+          line = test;
+        }
+      }
+      if (line) lines.push(line);
+      lines.slice(0, 3).forEach((l, i) => g.fillText(`“${l}${i === lines.slice(0, 3).length - 1 ? "”" : ""}`, 320, 632 + i * 38));
+      g.font = "500 22px Fredoka, sans-serif";
+      g.fillStyle = "#6f6690";
+      g.fillText("Meu companheirinho Tamagotchi 💜", 320, 756);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("no blob");
+      const file = new File([blob], `cartao-${petName.toLowerCase().replace(/\s+/g, "-")}.png`, { type: "image/png" });
+      const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean };
+      if (typeof nav.share === "function" && nav.canShare?.({ files: [file] })) {
+        await nav.share({ files: [file] });
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = file.name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      }
+    } catch {
+      setCardError("Não deu pra gerar o cartão agora. Tenta de novo! 🎴");
+    } finally {
+      setCardBusy(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-[var(--bg)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
@@ -336,9 +694,17 @@ export function App() {
               {pet.stage}
             </span>
           </div>
-          <span className="font-display rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-semibold text-[var(--text)] shadow-sm">
-            {pet.ageDays === 0 ? "Nasceu hoje! 🥚" : pet.ageDays === 1 ? "1 dia de vida" : `${pet.ageDays} dias de vida`}
-          </span>
+          <div className="flex items-center gap-2">
+            <span
+              className="font-display rounded-full bg-amber-300 px-3 py-1.5 text-sm font-bold text-amber-900 shadow-sm"
+              title="Moedinhas do jogo — ganha cuidando do seu companheiro e completando as missões do dia"
+            >
+              🪙 {pet.coins}
+            </span>
+            <span className="font-display rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-semibold text-[var(--text)] shadow-sm">
+              {pet.ageDays === 0 ? "Nasceu hoje! 🥚" : pet.ageDays === 1 ? "1 dia de vida" : `${pet.ageDays} dias de vida`}
+            </span>
+          </div>
         </div>
 
         {/* The egg device */}
@@ -410,6 +776,44 @@ export function App() {
                     </span>
                   </div>
                 )}
+                {(() => {
+                  const worn = pet.shop.items.find((i) => i.category === "wear" && i.equipped);
+                  const room = pet.shop.items.filter((i) => i.category === "room" && i.owned);
+                  const slotClass: Record<string, string> = {
+                    head: "left-1/2 top-[4%] -translate-x-1/2 text-6xl",
+                    face: "left-1/2 top-[24%] -translate-x-1/2 text-6xl",
+                    neck: "left-1/2 top-[50%] -translate-x-1/2 text-5xl",
+                    body: "right-[6%] top-[42%] text-5xl",
+                  };
+                  const roomClass = [
+                    "bottom-0 left-1 text-3xl",
+                    "bottom-0 right-1 text-3xl",
+                    "bottom-0 left-1/2 -translate-x-1/2 text-3xl",
+                  ];
+                  return (
+                    <>
+                      {room.map((item, idx) => (
+                        <span
+                          key={item.key}
+                          className={`pointer-events-none absolute z-10 drop-shadow ${roomClass[idx] ?? roomClass[2]}`}
+                          title={item.name}
+                          aria-hidden
+                        >
+                          {item.emoji}
+                        </span>
+                      ))}
+                      {worn && (
+                        <span
+                          className={`pointer-events-none absolute z-20 drop-shadow-[0_4px_6px_rgba(46,16,101,0.3)] ${slotClass[worn.slot] ?? slotClass.head}`}
+                          role="img"
+                          aria-label={`${petName} usando ${worn.name}`}
+                        >
+                          {worn.emoji}
+                        </span>
+                      )}
+                    </>
+                  );
+                })()}
                 {pet.isSleeping && <div className="absolute inset-0 rounded-full bg-[#2e1065]/15" aria-hidden />}
               </div>
 
@@ -472,6 +876,12 @@ export function App() {
           </div>
         </section>
 
+        {pet.visitorNote && (
+          <p className="mx-auto mt-4 max-w-[400px] rounded-2xl bg-[#ede9fe] px-4 py-3 text-center text-sm font-medium leading-relaxed text-[#2e1065] shadow-sm dark:bg-[#372b63] dark:text-[#ede9fe]">
+            {pet.visitorNote}
+          </p>
+        )}
+
         {actionError && (
           <p role="alert" className="font-display mx-auto mt-4 max-w-[400px] rounded-2xl bg-red-50 px-4 py-3 text-center text-sm font-semibold text-red-700 dark:bg-red-950/60 dark:text-red-300">
             {actionError}
@@ -488,6 +898,10 @@ export function App() {
                 { key: "ramen", emoji: "🍜", label: "Ramen" },
                 { key: "bolo", emoji: "🍰", label: "Bolo" },
                 { key: "cafe", emoji: "☕", label: "Café c/ leite" },
+                { key: "sorvete", emoji: "🍦", label: "Sorvete" },
+                { key: "pizza", emoji: "🍕", label: "Pizza" },
+                { key: "pipoca", emoji: "🍿", label: "Pipoca" },
+                { key: "cha", emoji: "🍵", label: "Chazinho" },
               ] as const
             ).map((f) => (
               <button
@@ -532,6 +946,37 @@ export function App() {
           <p className="mt-2 text-center text-xs text-[var(--dim)]">
             Cuidados até hoje: {pet.totalFeeds} comidinhas · {pet.totalPlays} brincadeiras · {pet.totalPets} carinhos · {pet.totalChats} conversas
           </p>
+
+          <h3 className="font-display mt-4 text-base font-bold text-[var(--text)]">⭐ Mini-jogos</h3>
+          <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">
+            {pet.minigamesLeftToday > 0
+              ? `Jogos rápidos de verdade, com estrelinhas e recompensa em 🪙: ainda restam ${pet.minigamesLeftToday} ${pet.minigamesLeftToday === 1 ? "jogo com recompensa" : "jogos com recompensa"} hoje.`
+              : "As recompensas de mini-jogo de hoje já foram todas — mas dá pra jogar quantas vezes quiser, só pela diversão! 💜"}
+          </p>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              aria-label={`Jogar o jogo da memória com ${petName}`}
+              disabled={busy}
+              onClick={() => setMinigame("memoria")}
+              className="flex min-h-[76px] flex-col items-center justify-center gap-1 rounded-3xl bg-[var(--surface)] px-1 py-3 shadow-sm ring-1 ring-[var(--border)] transition active:scale-95 disabled:opacity-60"
+            >
+              <span className="text-3xl" aria-hidden>🧠</span>
+              <span className="font-display text-xs font-semibold text-[var(--text)]">Jogo da memória</span>
+              <span className="text-[11px] text-[var(--dim)]">8 cartas · 4 pares</span>
+            </button>
+            <button
+              type="button"
+              aria-label={`Jogar pega-petisco com ${petName}`}
+              disabled={busy}
+              onClick={() => setMinigame("petisco")}
+              className="flex min-h-[76px] flex-col items-center justify-center gap-1 rounded-3xl bg-[var(--surface)] px-1 py-3 shadow-sm ring-1 ring-[var(--border)] transition active:scale-95 disabled:opacity-60"
+            >
+              <span className="text-3xl" aria-hidden>🍙</span>
+              <span className="font-display text-xs font-semibold text-[var(--text)]">Pega-petisco</span>
+              <span className="text-[11px] text-[var(--dim)]">30 segundos · reflexo</span>
+            </button>
+          </div>
         </section>
 
         {/* Daily missions */}
@@ -584,6 +1029,185 @@ export function App() {
                 Complete as 3 missõezinhas pra abrir o presente do dia 🎁 Sem pressa e sem castigo: se hoje não der, amanhã tem missões novinhas — e sua sequência de cuidado nunca zera por uma falta. 💛
               </p>
             )}
+          </div>
+        </section>
+
+        {/* Shop */}
+        <section aria-label={`Lojinha de acessórios de ${petName}`} className="mt-6">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg font-bold text-[var(--text)]">🛍️ Lojinha</h2>
+            <span className="font-display rounded-full bg-amber-300 px-3 py-1.5 text-xs font-bold text-amber-900 shadow-sm">
+              🪙 {pet.coins} moedinhas
+            </span>
+          </div>
+          <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+            Moedinhas são só do jogo: você ganha cuidando de {petName} e completando as missões do dia. Acessórios aparecem
+            sobre a arte dele e os itens de quartinho decoram a telinha — sem gerar arte nova e sem dinheiro de verdade. 💜
+          </p>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            {pet.shop.items.map((item) => (
+              <div
+                key={item.key}
+                className={`flex flex-col rounded-3xl p-3 shadow-sm ring-1 ${
+                  item.equipped && item.category === "wear"
+                    ? "bg-[#ede9fe] ring-[var(--accent)] dark:bg-[#372b63]"
+                    : "bg-[var(--surface)] ring-[var(--border)]"
+                }`}
+              >
+                <span className="text-4xl" aria-hidden>{item.emoji}</span>
+                <span className="font-display mt-1 text-sm font-bold leading-tight text-[var(--text)]">{item.name}</span>
+                <span className="mt-0.5 flex-1 text-xs leading-snug text-[var(--dim)]">{item.blurb}</span>
+                <span className="mt-1 text-[11px] font-semibold text-[var(--dim)]">
+                  {item.category === "wear" ? "👕 Acessório" : "🪴 Quartinho"}
+                </span>
+                {!item.owned ? (
+                  <button
+                    type="button"
+                    aria-label={`Comprar ${item.name} por ${item.price} moedinhas`}
+                    disabled={busy || pet.coins < item.price}
+                    onClick={() => buyMut.mutate(item.key)}
+                    className="font-display mt-2 min-h-10 rounded-full bg-[var(--accent)] px-3 text-sm font-bold text-[var(--on-accent)] shadow transition active:scale-95 disabled:opacity-50"
+                  >
+                    {pet.coins < item.price ? `Faltam ${item.price - pet.coins} 🪙` : `Comprar · 🪙 ${item.price}`}
+                  </button>
+                ) : item.category === "room" ? (
+                  <p className="font-display mt-2 flex min-h-10 items-center justify-center rounded-full bg-emerald-50 px-3 text-sm font-bold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                    No quartinho ✓
+                  </p>
+                ) : item.equipped ? (
+                  <button
+                    type="button"
+                    aria-label={`Tirar ${item.name} de ${petName}`}
+                    disabled={busy}
+                    onClick={() => equipMut.mutate(null)}
+                    className="font-display mt-2 min-h-10 rounded-full bg-[var(--accent)] px-3 text-sm font-bold text-[var(--on-accent)] shadow transition active:scale-95 disabled:opacity-60"
+                  >
+                    Equipado ✓ · Tirar
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label={`Equipar ${item.name} em ${petName}`}
+                    disabled={busy}
+                    onClick={() => equipMut.mutate(item.key)}
+                    className="font-display mt-2 min-h-10 rounded-full bg-[var(--space-surface-alt)] px-3 text-sm font-bold text-[var(--text)] ring-1 ring-[var(--border)] transition active:scale-95 disabled:opacity-60"
+                  >
+                    Seu ✓ · Equipar
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Discoveries album */}
+        <section aria-label={`Álbum de descobertas de ${petName}`} className="mt-6">
+          <h2 className="font-display text-lg font-bold text-[var(--text)]">🔍 Álbum de descobertas</h2>
+          <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+            Lugares que {petName} explorou, comidas que ele provou e visitantes que deixaram um memento. Sem pressa:
+            cada descoberta chega brincando, no seu tempo. 💜
+          </p>
+          <div className="mt-2 space-y-3">
+            {pet.album.tracks.map((track) => (
+              <div key={track.key} className="rounded-3xl bg-[var(--surface)] p-3 shadow-sm ring-1 ring-[var(--border)]">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-display text-sm font-bold text-[var(--text)]">
+                    {track.emoji} {track.title}
+                  </h3>
+                  <span className="font-display text-xs font-bold text-[var(--dim)]">
+                    {track.found}/{track.total}
+                  </span>
+                </div>
+                <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/10" role="progressbar" aria-label={`Progresso de ${track.title}`} aria-valuenow={track.found} aria-valuemin={0} aria-valuemax={track.total}>
+                  <div className="h-full rounded-full bg-[#7c3aed] transition-all duration-700" style={{ width: `${(track.found / track.total) * 100}%` }} />
+                </div>
+                <p className={`mt-1.5 text-xs font-semibold ${track.complete ? "text-emerald-600 dark:text-emerald-400" : "text-[var(--dim)]"}`}>
+                  {track.complete ? "Trilha completa! 🎉" : `Faltam ${track.missing} para completar ✨`}
+                </p>
+                <ul className="mt-2 grid grid-cols-2 gap-1.5">
+                  {track.items.map((item) => (
+                    <li
+                      key={item.key}
+                      className={`flex items-center gap-2 rounded-2xl px-2.5 py-2 ${
+                        item.found ? "bg-[#ede9fe] dark:bg-[#372b63]" : "bg-[var(--space-surface-alt)] opacity-70"
+                      }`}
+                      title={item.found ? item.detail : "Ainda não descoberto"}
+                    >
+                      <span className="text-2xl" aria-hidden>{item.found ? item.emoji : "❔"}</span>
+                      <span className="min-w-0">
+                        <span className="font-display block truncate text-xs font-bold text-[var(--text)]">
+                          {item.found ? item.name : "???"}
+                        </span>
+                        <span className="block text-[11px] leading-snug text-[var(--dim)]">
+                          {item.found ? item.detail : "Ainda não descoberto"}
+                        </span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Adventure diary + share card */}
+        <section aria-label={`Diário de aventuras de ${petName}`} className="mt-6">
+          <h2 className="font-display text-lg font-bold text-[var(--text)]">📖 Diário de aventuras</h2>
+          <div className="mt-2 rounded-3xl bg-[var(--surface)] p-3 shadow-sm ring-1 ring-[var(--border)]">
+            {pet.diary.length === 0 ? (
+              <p className="px-1 py-2 text-sm leading-relaxed text-[var(--dim)]">
+                O diário de {petName} ainda está em branco — os marcos da vida dele (nascimento, evoluções, visitas e
+                aniversários) vão sendo escritos aqui sozinhos, conforme vocês vivem juntos. ✨
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {pet.diary.map((entry) => (
+                  <li key={entry.id} className="flex gap-3 rounded-2xl bg-[var(--space-surface-alt)] px-3 py-2.5">
+                    <span className="font-display shrink-0 rounded-full bg-white px-2 py-1 text-[11px] font-bold text-[#5b21b6] shadow-sm dark:bg-white/10 dark:text-[#c4b5fd]">
+                      {entry.date}
+                    </span>
+                    <span className="text-sm leading-snug text-[var(--text)]">{entry.text}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="mt-3 overflow-hidden rounded-3xl shadow-sm ring-1 ring-[var(--border)]" style={{ background: "linear-gradient(160deg, #a78bfa 0%, #7c3aed 55%, #5b21b6 100%)" }}>
+            <div className="m-3 rounded-[24px] bg-white p-4 text-center dark:bg-[#f5f2ff]">
+              {img.src ? (
+                <img src={img.src} alt={img.alt} className="mx-auto h-36 w-36 object-contain" draggable={false} />
+              ) : (
+                <div className="text-7xl leading-none" aria-hidden>{MOOD_EMOJI[pet.mood] ?? "😊"}</div>
+              )}
+              <p className="font-display mt-1 text-2xl font-bold text-[#241b3a]">{petName}</p>
+              <p className="font-display text-sm font-semibold text-[#7c3aed]">
+                {pet.stage} · Nv. {pet.level}
+              </p>
+              <p className="mt-0.5 text-xs text-[#4c4370]">
+                {pet.ageDays === 0 ? "Nasceu hoje! 🥚" : pet.ageDays === 1 ? "1 dia de vida" : `${pet.ageDays} dias de vida`} · {pet.moodLabel} · ❤️ {pet.affection}%
+              </p>
+              <p className="mx-auto mt-2 max-w-[280px] text-sm italic leading-snug text-[#241b3a]">“{bubbleText}”</p>
+            </div>
+            <div className="px-3 pb-3">
+              <button
+                type="button"
+                aria-label={`Baixar ou compartilhar o cartão de ${petName}`}
+                disabled={cardBusy}
+                onClick={() => void downloadCard()}
+                className="font-display flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-white px-6 text-base font-bold text-[#5b21b6] shadow transition active:scale-[0.98] disabled:opacity-70"
+              >
+                {cardBusy ? "Gerando o cartão..." : "🎴 Baixar / compartilhar cartão"}
+              </button>
+              <p className="mt-2 text-center text-xs leading-relaxed text-white/85">
+                O cartão só tem o que você criou no jogo: nome, estágio, idade, humor e a arte do seu companheiro. Nada de dados pessoais. 💜
+              </p>
+              {cardError && (
+                <p role="alert" className="mt-2 rounded-2xl bg-red-50 px-4 py-2 text-center text-sm font-semibold text-red-700">
+                  {cardError}
+                </p>
+              )}
+            </div>
           </div>
         </section>
 
@@ -643,6 +1267,21 @@ export function App() {
             {petName} nasceu da descrição que você deu no ovo — é assim que cada pessoa que rodar este projeto ganha o próprio companheiro, com a carinha do Muse dela. 💜
           </p>
         </section>
+
+        {minigame === "memoria" && (
+          <MemoryGame
+            petName={petName}
+            onClose={() => setMinigame(null)}
+            onDone={(r) => minigameMut.mutate({ game: "memoria", score: 0, moves: r.moves, seconds: r.seconds })}
+          />
+        )}
+        {minigame === "petisco" && (
+          <CatchGame
+            petName={petName}
+            onClose={() => setMinigame(null)}
+            onDone={(r) => minigameMut.mutate({ game: "petisco", score: r.score, moves: 0, seconds: 30 })}
+          />
+        )}
       </main>
     </div>
   );

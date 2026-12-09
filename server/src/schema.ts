@@ -24,6 +24,12 @@ export const petState = sqliteTable("pet_state", {
   missionProgress: text("mission_progress"),
   giftClaimed: integer("gift_claimed").notNull().default(0),
   totalGifts: integer("total_gifts").notNull().default(0),
+  coins: integer("coins").notNull().default(0),
+  inventory: text("inventory"),
+  equippedAccessory: text("equipped_accessory"),
+  minigameDate: text("minigame_date"),
+  minigameCount: integer("minigame_count").notNull().default(0),
+  discoveries: text("discoveries"),
   visitStreak: integer("visit_streak").notNull().default(0),
   bestStreak: integer("best_streak").notNull().default(0),
   lastVisitDate: text("last_visit_date"),
@@ -31,6 +37,13 @@ export const petState = sqliteTable("pet_state", {
   lastFedAt: integer("last_fed_at", { mode: "timestamp_ms" }),
   lastPlayedAt: integer("last_played_at", { mode: "timestamp_ms" }),
   bornAt: integer("born_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
+
+export const diaryEntries = sqliteTable("diary_entries", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  kind: text("kind").notNull(),
+  text: text("text").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
 export const chatMessages = sqliteTable("chat_messages", {

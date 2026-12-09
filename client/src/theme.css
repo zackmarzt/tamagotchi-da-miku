@@ -92,6 +92,10 @@
   25% { transform: rotate(-4deg); }
   75% { transform: rotate(4deg); }
 }
+@keyframes fall-item {
+  0% { transform: translateY(-52px) rotate(-8deg); }
+  100% { transform: translateY(330px) rotate(10deg); }
+}
 
 .anim-bounce-pet { animation: miku-bounce 1.6s ease-in-out infinite; }
 .anim-sway { animation: miku-sway 2.6s ease-in-out infinite; }
@@ -99,6 +103,7 @@
 .anim-pop { animation: pop-in 0.35s ease-out; }
 .anim-wiggle { animation: wiggle 0.5s ease-in-out; }
 .particle { animation: float-up 1.15s ease-out forwards; }
+.anim-fall { animation-name: fall-item; animation-timing-function: linear; animation-fill-mode: forwards; }
 .zzz { animation: zzz-float 2.8s ease-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {

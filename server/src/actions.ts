@@ -45,6 +45,54 @@ const petShape = z.object({
     bestStreak: z.number(),
     totalGifts: z.number(),
   }),
+  coins: z.number(),
+  minigamesLeftToday: z.number(),
+  visitorNote: z.string().nullable(),
+  album: z.object({
+    tracks: z.array(
+      z.object({
+        key: z.string(),
+        emoji: z.string(),
+        title: z.string(),
+        found: z.number(),
+        total: z.number(),
+        missing: z.number(),
+        complete: z.boolean(),
+        items: z.array(
+          z.object({
+            key: z.string(),
+            emoji: z.string(),
+            name: z.string(),
+            detail: z.string(),
+            found: z.boolean(),
+          }),
+        ),
+      }),
+    ),
+  }),
+  diary: z.array(
+    z.object({
+      id: z.number(),
+      kind: z.string(),
+      text: z.string(),
+      date: z.string(),
+    }),
+  ),
+  shop: z.object({
+    items: z.array(
+      z.object({
+        key: z.string(),
+        emoji: z.string(),
+        name: z.string(),
+        blurb: z.string(),
+        price: z.number(),
+        category: z.string(),
+        slot: z.string(),
+        owned: z.boolean(),
+        equipped: z.boolean(),
+      }),
+    ),
+  }),
 });
 
 const messageShape = z.object({
@@ -96,6 +144,57 @@ const MISSION_POOL: { key: MissionKey; emoji: string; label: string; target: num
   { key: "sleep", emoji: "🌙", label: "Colocar pra dormir", target: 1 },
 ];
 
+type ShopCategory = "wear" | "room";
+
+const SHOP_ITEMS: {
+  key: string;
+  emoji: string;
+  name: string;
+  blurb: string;
+  price: number;
+  category: ShopCategory;
+  slot: "head" | "face" | "neck" | "body" | "room";
+}[] = [
+  { key: "lacinho", emoji: "🎀", name: "Lacinho roxo", blurb: "Um lacinho fofo pra prender o cabelinho.", price: 30, category: "wear", slot: "head" },
+  { key: "vasinho", emoji: "🪴", name: "Vasinho de plantinha", blurb: "Uma plantinha pra fazer companhia no quartinho.", price: 35, category: "room", slot: "room" },
+  { key: "bone", emoji: "🧢", name: "Boné de aventureiro", blurb: "Pra explorar sem o sol atrapalhar.", price: 40, category: "wear", slot: "head" },
+  { key: "quadrinho", emoji: "🖼️", name: "Quadrinho de aventura", blurb: "Um mapa emoldurado pra parede do quartinho.", price: 40, category: "room", slot: "room" },
+  { key: "cachecol", emoji: "🧣", name: "Cachecol quentinho", blurb: "Abraço em forma de lã nos dias frios.", price: 45, category: "wear", slot: "neck" },
+  { key: "luminaria", emoji: "💡", name: "Luminária aconchegante", blurb: "Uma luzinha quentinha pro quartinho.", price: 45, category: "room", slot: "room" },
+  { key: "oculos", emoji: "🕶️", name: "Óculos de sol estilosos", blurb: "Estilo de sobra pra qualquer aventura.", price: 50, category: "wear", slot: "face" },
+  { key: "mochilinha", emoji: "🎒", name: "Mochilinha de exploração", blurb: "Cabe onigiri, mapa e todos os tesourinhos.", price: 60, category: "wear", slot: "body" },
+];
+
+function parseInventory(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const valid = new Set(SHOP_ITEMS.map((i) => i.key));
+    return parsed.filter((k): k is string => typeof k === "string" && valid.has(k));
+  } catch {
+    return [];
+  }
+}
+
+function shopView(p: PetRow) {
+  const owned = new Set(parseInventory(p.inventory));
+  return {
+    items: SHOP_ITEMS.map((i) => ({
+      key: i.key,
+      emoji: i.emoji,
+      name: i.name,
+      blurb: i.blurb,
+      price: i.price,
+      category: i.category as string,
+      slot: i.slot as string,
+      owned: owned.has(i.key),
+      equipped:
+        i.category === "room" ? owned.has(i.key) : p.equippedAccessory === i.key,
+    })),
+  };
+}
+
 const DAILY_GIFTS: { emoji: string; name: string }[] = [
   { emoji: "🐚", name: "uma conchinha brilhante" },
   { emoji: "🌸", name: "uma florzinha roxa" },
@@ -105,6 +204,182 @@ const DAILY_GIFTS: { emoji: string; name: string }[] = [
   { emoji: "🍀", name: "um trevinho de quatro folhas" },
   { emoji: "🪶", name: "uma peninha azul de passarinho" },
 ];
+
+// ---- Álbum de descobertas: 3 trilhas leves (lugares, comidas, visitantes) ----
+
+const PLACES: { key: string; emoji: string; name: string; line: string }[] = [
+  { key: "jardim", emoji: "🌷", name: "Jardim florido", line: "Cheirei todas as flores e fiz amizade com uma joaninha!" },
+  { key: "cozinha", emoji: "🍳", name: "Cozinha aconchegante", line: "Segui o cheirinho bom e achei a cozinha — meu lugar favorito depois do quartinho!" },
+  { key: "telhado", emoji: "🌇", name: "Telhado ao entardecer", line: "Do telhado dá pra ver o céu inteiro pintado de laranja. Que vista!" },
+  { key: "parque", emoji: "🌳", name: "Parque das árvores grandes", line: "Corri entre as árvores e rolei na grama fofinha!" },
+  { key: "biblioteca", emoji: "📚", name: "Biblioteca silenciosa", line: "Li um livro de aventuras bem baixinho, pra não acordar as histórias." },
+  { key: "praia", emoji: "🏖️", name: "Prainha de rio", line: "Molhei os pezinhos e achei uma conchinha em forma de estrela!" },
+  { key: "mercado", emoji: "🧺", name: "Mercadinho da esquina", line: "Tantas cores e cheiros! Quase comprei tudo com os olhos." },
+  { key: "lago", emoji: "🦆", name: "Lago dos patinhos", line: "Contei sete patinhos e eles me seguiram um pouquinho. Virei líder!" },
+];
+
+const FOOD_ALBUM: { key: string; emoji: string; name: string }[] = [
+  { key: "onigiri", emoji: "🍙", name: "Onigiri" },
+  { key: "ramen", emoji: "🍜", name: "Ramen" },
+  { key: "bolo", emoji: "🍰", name: "Bolo de morango" },
+  { key: "cafe", emoji: "☕", name: "Café com leite" },
+  { key: "sorvete", emoji: "🍦", name: "Sorvete" },
+  { key: "pizza", emoji: "🍕", name: "Pizza" },
+  { key: "pipoca", emoji: "🍿", name: "Pipoca" },
+  { key: "cha", emoji: "🍵", name: "Chazinho" },
+];
+
+const VISITORS: { key: string; emoji: string; name: string; mementoEmoji: string; memento: string; rare: boolean }[] = [
+  { key: "joaninha", emoji: "🐞", name: "Joaninha sortuda", mementoEmoji: "🍀", memento: "um trevinho da sorte", rare: false },
+  { key: "passarinho", emoji: "🐦", name: "Passarinho cantor", mementoEmoji: "🪶", memento: "uma peninha azul", rare: false },
+  { key: "borboleta", emoji: "🦋", name: "Borboleta roxa", mementoEmoji: "🌸", memento: "uma pétala perfumada", rare: false },
+  { key: "gatinho", emoji: "🐱", name: "Gatinho da vizinhança", mementoEmoji: "🔔", memento: "um sininho dourado", rare: false },
+  { key: "abelha", emoji: "🐝", name: "Abelhinha trabalhadora", mementoEmoji: "🍯", memento: "uma gotinha de mel", rare: false },
+  { key: "coruja", emoji: "🦉", name: "Corujinha sábia", mementoEmoji: "📜", memento: "um bilhete com um conselho: 'descanse sem culpa'", rare: true },
+];
+
+type Discoveries = {
+  places: Record<string, string>;
+  foods: Record<string, string>;
+  visitors: Record<string, string>;
+  visitorDay: string | null;
+  visitorNote: string | null;
+  rareWeek: string | null;
+  anniversaries: number[];
+  lastStage: string | null;
+};
+
+function parseDiscoveries(raw: string | null): Discoveries {
+  const empty: Discoveries = {
+    places: {},
+    foods: {},
+    visitors: {},
+    visitorDay: null,
+    visitorNote: null,
+    rareWeek: null,
+    anniversaries: [],
+    lastStage: null,
+  };
+  if (!raw) return empty;
+  try {
+    const p = JSON.parse(raw) as Partial<Discoveries>;
+    const rec = (v: unknown): Record<string, string> =>
+      v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, string>) : {};
+    return {
+      places: rec(p.places),
+      foods: rec(p.foods),
+      visitors: rec(p.visitors),
+      visitorDay: typeof p.visitorDay === "string" ? p.visitorDay : null,
+      visitorNote: typeof p.visitorNote === "string" ? p.visitorNote : null,
+      rareWeek: typeof p.rareWeek === "string" ? p.rareWeek : null,
+      anniversaries: Array.isArray(p.anniversaries)
+        ? p.anniversaries.filter((n): n is number => typeof n === "number")
+        : [],
+      lastStage: typeof p.lastStage === "string" ? p.lastStage : null,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function weekKey(dateKey: string): string {
+  const ms = Date.parse(`${dateKey}T00:00:00Z`);
+  return String(Math.floor(ms / (7 * 86400000)));
+}
+
+function albumView(disc: Discoveries) {
+  const track = (
+    key: string,
+    emoji: string,
+    title: string,
+    catalog: { key: string; emoji: string; name: string; detail: string }[],
+    foundMap: Record<string, string>,
+  ) => {
+    const items = catalog.map((c) => ({
+      key: c.key,
+      emoji: c.emoji,
+      name: c.name,
+      detail: c.detail,
+      found: c.key in foundMap,
+    }));
+    const found = items.filter((i) => i.found).length;
+    return {
+      key,
+      emoji,
+      title,
+      found,
+      total: items.length,
+      missing: items.length - found,
+      complete: found === items.length,
+      items,
+    };
+  };
+  return {
+    tracks: [
+      track(
+        "places",
+        "🗺️",
+        "Lugares explorados",
+        PLACES.map((p) => ({ key: p.key, emoji: p.emoji, name: p.name, detail: p.line })),
+        disc.places,
+      ),
+      track(
+        "foods",
+        "🍽️",
+        "Comidas provadas",
+        FOOD_ALBUM.map((f) => ({ key: f.key, emoji: f.emoji, name: f.name, detail: "Provada e aprovada!" })),
+        disc.foods,
+      ),
+      track(
+        "visitors",
+        "🐾",
+        "Visitantes e mementos",
+        VISITORS.map((v) => ({
+          key: v.key,
+          emoji: v.emoji,
+          name: v.name,
+          detail: `Deixou de memento: ${v.mementoEmoji} ${v.memento}`,
+        })),
+        disc.visitors,
+      ),
+    ],
+  };
+}
+
+async function addDiary(ctx: Ctx, kind: string, text: string) {
+  const db = ctx.db<typeof schema>();
+  await db.insert(schema.diaryEntries).values({ kind, text });
+}
+
+async function diaryHasKind(ctx: Ctx, kind: string): Promise<boolean> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select({ id: schema.diaryEntries.id })
+    .from(schema.diaryEntries)
+    .where(eq(schema.diaryEntries.kind, kind))
+    .limit(1);
+  return rows.length > 0;
+}
+
+async function loadDiary(ctx: Ctx) {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.diaryEntries)
+    .orderBy(desc(schema.diaryEntries.id))
+    .limit(30);
+  return rows.map((r) => ({
+    id: r.id,
+    kind: r.kind,
+    text: r.text,
+    date: new Intl.DateTimeFormat("pt-BR", {
+      timeZone: "America/Sao_Paulo",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    }).format(r.createdAt),
+  }));
+}
 
 function todayKey(now = new Date()): string {
   // Mission days follow the caretaker's local day (São Paulo).
@@ -229,12 +504,60 @@ async function applyDecay(ctx: Ctx, pet: PetRow): Promise<PetRow> {
 async function ensureDaily(ctx: Ctx, pet: PetRow): Promise<PetRow> {
   if (!pet.hatched) return pet;
   const today = todayKey();
-  if (pet.missionsDate === today && pet.lastVisitDate === today) return pet;
+  const disc0 = parseDiscoveries(pet.discoveries);
+  if (
+    pet.missionsDate === today &&
+    pet.lastVisitDate === today &&
+    pet.minigameDate === today &&
+    disc0.visitorDay === today
+  ) {
+    return pet;
+  }
   const patch: Partial<PetRow> = {};
   if (pet.missionsDate !== today) {
     patch.missionsDate = today;
     patch.missionProgress = null;
     patch.giftClaimed = 0;
+  }
+  if (pet.minigameDate !== today) {
+    patch.minigameDate = today;
+    patch.minigameCount = 0;
+  }
+  if (disc0.visitorDay !== today) {
+    // A visitor may stop by once a day (Neko Atsume style): it leaves a
+    // memento the first time it ever visits. The rare visitor comes at most
+    // once a week. Nothing is ever taken away — a day without a visitor is
+    // just a quiet day.
+    const disc: Discoveries = { ...disc0, visitorDay: today, visitorNote: null };
+    const name = pet.companionName ?? "Seu companheiro";
+    const roll = Math.random();
+    if (roll < 0.55) {
+      const wk = weekKey(today);
+      const rare = VISITORS.find((v) => v.rare)!;
+      const commons = VISITORS.filter((v) => !v.rare);
+      let visitor = commons[Math.floor(Math.random() * commons.length)]!;
+      if (disc.rareWeek !== wk && Math.random() < 0.3) {
+        visitor = rare;
+        disc.rareWeek = wk;
+      }
+      const isNew = !(visitor.key in disc.visitors);
+      if (isNew) disc.visitors = { ...disc.visitors, [visitor.key]: today };
+      disc.visitorNote = isNew
+        ? `${visitor.emoji} ${visitor.name} visitou ${name} hoje e deixou um memento: ${visitor.mementoEmoji} ${visitor.memento}! Já tá guardado no álbum.`
+        : `${visitor.emoji} ${visitor.name} passou pra dar um oi em ${name} hoje!`;
+      if (isNew) {
+        await addDiary(
+          ctx,
+          "visitor",
+          `${visitor.emoji} Visita nova! ${visitor.name} apareceu e deixou ${visitor.mementoEmoji} ${visitor.memento} de memento.`,
+        );
+        const totalVisitors = Object.keys(disc.visitors).length;
+        if (totalVisitors === VISITORS.length && !(await diaryHasKind(ctx, "album_visitors"))) {
+          await addDiary(ctx, "album_visitors", "🐾 Álbum de visitantes completo! Todos os visitantes já passaram por aqui e deixaram seus mementos.");
+        }
+      }
+    }
+    patch.discoveries = JSON.stringify(disc);
   }
   if (pet.lastVisitDate !== today) {
     let streak = pet.visitStreak;
@@ -258,9 +581,10 @@ async function ensureDaily(ctx: Ctx, pet: PetRow): Promise<PetRow> {
   return updated[0]!;
 }
 
-async function toPet(ctx: Ctx, p: PetRow) {
+async function toPet(ctx: Ctx, p: PetRow, diary: Awaited<ReturnType<typeof loadDiary>>) {
   const m = moodFor(p);
   const ageDays = Math.max(0, Math.floor((Date.now() - p.bornAt.getTime()) / 86400000));
+  const disc = parseDiscoveries(p.discoveries);
   const urlFor = async (key: string | null) => (key ? await ctx.blobs.getUrl(key) : null);
   const [happy, hungry, sleepy, playful] = await Promise.all([
     urlFor(p.imgHappyKey),
@@ -290,6 +614,12 @@ async function toPet(ctx: Ctx, p: PetRow) {
     bornAt: p.bornAt.toISOString(),
     ageDays,
     missions: missionsView(p),
+    coins: p.coins,
+    minigamesLeftToday: Math.max(0, 3 - p.minigameCount),
+    visitorNote: disc.visitorDay === todayKey() ? disc.visitorNote : null,
+    album: albumView(disc),
+    diary,
+    shop: shopView(p),
   };
 }
 
@@ -309,8 +639,90 @@ async function buildState(ctx: Ctx, reaction: string | null) {
   let pet = await ensurePet(ctx);
   pet = await applyDecay(ctx, pet);
   pet = await ensureDaily(ctx, pet);
+  if (pet.hatched) {
+    // Companions hatched before the diary existed get their birth page
+    // written retroactively, dated on the real hatch day.
+    if (!(await diaryHasKind(ctx, "birth"))) {
+      const name = pet.companionName ?? "Seu companheiro";
+      const db = ctx.db<typeof schema>();
+      await db.insert(schema.diaryEntries).values({
+        kind: "birth",
+        text: `🐣 ${name} nasceu! Saiu do ovinho, olhou em volta e sorriu: a aventura começou.`,
+        createdAt: pet.bornAt,
+      });
+    }
+    // Adventure diary: age milestones (7 and 30 days of life) are recorded
+    // once, in character, the first time the companion reaches them.
+    const ageDays = Math.max(0, Math.floor((Date.now() - pet.bornAt.getTime()) / 86400000));
+    const disc = parseDiscoveries(pet.discoveries);
+    const due = [7, 30].filter((d) => ageDays >= d && !disc.anniversaries.includes(d));
+    if (due.length > 0) {
+      const name = pet.companionName ?? "Seu companheiro";
+      for (const d of due) {
+        await addDiary(
+          ctx,
+          "anniversary",
+          d === 7
+            ? `🎂 Uma semana de vida! ${name} comemorou com bolo imaginário e uma dancinha de parabéns.`
+            : `🎂 Um mês de vida! ${name} já viveu tanta aventura que o diário tá ficando gordinho.`,
+        );
+      }
+      await savePet(ctx, {
+        discoveries: JSON.stringify({ ...disc, anniversaries: [...disc.anniversaries, ...due] }),
+      });
+      const db = ctx.db<typeof schema>();
+      const refreshed = await db.select().from(schema.petState).limit(1);
+      pet = refreshed[0]!;
+    }
+    // Stage evolutions and the first fully-completed mission day also become
+    // diary pages, detected here so every care action benefits.
+    const stageNow = stageForLevel(pet.level);
+    const disc2 = parseDiscoveries(pet.discoveries);
+    const stageName = pet.companionName ?? "Seu companheiro";
+    if (disc2.lastStage !== null && disc2.lastStage !== stageNow) {
+      await addDiary(
+        ctx,
+        "stage",
+        `🌟 ${stageName} evoluiu de ${disc2.lastStage} para ${stageNow}! Dá pra ver o brilho de aventura nos olhinhos.`,
+      );
+    }
+    if (
+      stageNow !== "Filhotinho" &&
+      (disc2.lastStage === null || !(await diaryHasKind(ctx, "stage")))
+    ) {
+      // Companion predates the diary (or its stage pages are missing): write
+      // one page per stage already passed, so its history isn't missing.
+      const order = ["Filhotinho", "Explorador", "Aventureiro", "Aventureiro Lendário"];
+      const idx = order.indexOf(stageNow);
+      const already = disc2.lastStage !== null && (await diaryHasKind(ctx, "stage"));
+      if (!already) {
+        for (let i = 1; i <= idx; i++) {
+          await addDiary(
+            ctx,
+            "stage",
+            `🌟 ${stageName} evoluiu de ${order[i - 1]} para ${order[i]}! Dá pra ver o brilho de aventura nos olhinhos.`,
+          );
+        }
+      }
+    }
+    if (disc2.lastStage !== stageNow) {
+      await savePet(ctx, { discoveries: JSON.stringify({ ...disc2, lastStage: stageNow }) });
+      const db = ctx.db<typeof schema>();
+      const refreshed = await db.select().from(schema.petState).limit(1);
+      pet = refreshed[0]!;
+    }
+    if (missionsView(pet).allDone && !(await diaryHasKind(ctx, "missions"))) {
+      const name = pet.companionName ?? "Seu companheiro";
+      await addDiary(
+        ctx,
+        "missions",
+        `🎯 ${name} completou as 3 missõezinhas do dia pela primeira vez! Um dia de cuidado completo. 💜`,
+      );
+    }
+  }
   const messages = await loadMessages(ctx);
-  return { pet: await toPet(ctx, pet), messages, reaction };
+  const diary = await loadDiary(ctx);
+  return { pet: await toPet(ctx, pet, diary), messages, reaction };
 }
 
 function levelFromXp(xp: number) {
@@ -367,6 +779,46 @@ const FOODS: Record<string, { label: string; hunger: number; happiness: number; 
     lines: [
       "☕ Café com leite quentinho! Agora tô com a energia lá em cima!",
       "☕ Humm, que delícia! Energia de aventura recarregada!",
+    ],
+  },
+  sorvete: {
+    label: "Sorvete 🍦",
+    hunger: 10,
+    happiness: 18,
+    xp: 10,
+    lines: [
+      "🍦 Sorvete!! Geladinho e docinho — dia perfeito agora!",
+      "🍦 Nhac! Sorvete é a sobremesa oficial das aventuras!",
+    ],
+  },
+  pizza: {
+    label: "Pizza 🍕",
+    hunger: 34,
+    happiness: 12,
+    xp: 12,
+    lines: [
+      "🍕 Pizzaaa! Queijo puxando é o melhor show do mundo!",
+      "🍕 Uma fatia (ou três) de felicidade redonda!",
+    ],
+  },
+  pipoca: {
+    label: "Pipoca 🍿",
+    hunger: 12,
+    happiness: 10,
+    xp: 8,
+    lines: [
+      "🍿 Pipoca estourando é música pros meus ouvidinhos!",
+      "🍿 Croc, croc! Pipoca combina com qualquer história!",
+    ],
+  },
+  cha: {
+    label: "Chazinho 🍵",
+    hunger: 6,
+    happiness: 10,
+    xp: 8,
+    lines: [
+      "🍵 Chazinho quentinho... aconchego em forma de xícara.",
+      "🍵 Humm, que calma boa. Chazinho é abraço bebível!",
     ],
   },
 };
@@ -469,12 +921,29 @@ export const Actions = {
         visitStreak: 1,
         bestStreak: 1,
         lastVisitDate: todayKey(now),
+        minigameDate: todayKey(now),
+        minigameCount: 0,
+        discoveries: JSON.stringify({
+          places: {},
+          foods: {},
+          visitors: {},
+          visitorDay: null,
+          visitorNote: null,
+          rareWeek: null,
+          anniversaries: [],
+          lastStage: "Filhotinho",
+        } satisfies Discoveries),
         bornAt: now,
         lastTickAt: now,
       });
       const greeting = `Oii! Eu sou ${args.name} e acabei de sair do ovo! 🐣✨ Me alimenta, brinca comigo e conversa comigo pra eu crescer forte!`;
       const db = ctx.db<typeof schema>();
       await db.insert(schema.chatMessages).values({ role: "miku", text: greeting });
+      await addDiary(
+        ctx,
+        "birth",
+        `🐣 ${args.name} nasceu! Saiu do ovinho, olhou em volta e sorriu: a aventura começou.`,
+      );
       ctx.invalidateQueries();
       return buildState(ctx, greeting);
     },
@@ -482,7 +951,9 @@ export const Actions = {
 
   feed: defineAction({
     description: "Feeds the companion one of the available foods, raising hunger/happiness and XP.",
-    request: z.object({ food: z.enum(["onigiri", "ramen", "bolo", "cafe"]) }),
+    request: z.object({
+      food: z.enum(["onigiri", "ramen", "bolo", "cafe", "sorvete", "pizza", "pipoca", "cha"]),
+    }),
     response: stateResponse,
     async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
       let pet = await ensurePet(ctx);
@@ -492,18 +963,36 @@ export const Actions = {
       if (pet.isSleeping) throw new Error("Seu companheiro está dormindo. Acorda ele primeiro pra comer!");
       const food = FOODS[args.food]!;
       const xp = pet.xp + food.xp;
-      const reaction = pick(food.lines);
+      // First taste of a food goes into the discoveries album.
+      const disc = parseDiscoveries(pet.discoveries);
+      const albumFood = FOOD_ALBUM.find((f) => f.key === args.food)!;
+      const isNewFood = !(args.food in disc.foods);
+      let discoveriesJson = pet.discoveries;
+      if (isNewFood) {
+        discoveriesJson = JSON.stringify({
+          ...disc,
+          foods: { ...disc.foods, [args.food]: todayKey() },
+        });
+      }
+      const reaction = isNewFood
+        ? `${pick(food.lines)} (+3 🪙) 📖 Comida nova no álbum: ${albumFood.emoji} ${albumFood.name}!`
+        : `${pick(food.lines)} (+3 🪙)`;
       const db = ctx.db<typeof schema>();
       await savePet(ctx, {
         hunger: clamp(pet.hunger + food.hunger),
         happiness: clamp(pet.happiness + food.happiness),
         xp,
         level: levelFromXp(xp),
+        coins: pet.coins + 3,
         totalFeeds: pet.totalFeeds + 1,
         missionProgress: bumpProgress(pet, "feed"),
+        discoveries: discoveriesJson,
         lastFedAt: new Date(),
         lastTickAt: new Date(),
       });
+      if (isNewFood && Object.keys(disc.foods).length + 1 === FOOD_ALBUM.length) {
+        await addDiary(ctx, "album_foods", "🍽️ Álbum de comidas completo! Provou tudinho do cardápio — um verdadeiro explorador de sabores.");
+      }
       await db.insert(schema.chatMessages).values({ role: "miku", text: reaction });
       ctx.invalidateQueries();
       return buildState(ctx, reaction);
@@ -523,7 +1012,28 @@ export const Actions = {
       if (pet.energy < 15) throw new Error("Seu companheiro está exausto! Deixa ele descansar um pouquinho primeiro.");
       const game = GAMES[args.game]!;
       const xp = pet.xp + game.xp;
-      const reaction = pick(game.lines);
+      let reaction = `${pick(game.lines)} (+5 🪙)`;
+      let discoveriesJson = pet.discoveries;
+      let albumPlacesComplete = false;
+      if (args.game === "explorar") {
+        // Exploring draws a place; new places join the discoveries album.
+        const disc = parseDiscoveries(pet.discoveries);
+        const undiscovered = PLACES.filter((pl) => !(pl.key in disc.places));
+        const pool =
+          undiscovered.length > 0 && Math.random() < 0.7 ? undiscovered : PLACES;
+        const place = pool[Math.floor(Math.random() * pool.length)]!;
+        const isNewPlace = !(place.key in disc.places);
+        if (isNewPlace) {
+          discoveriesJson = JSON.stringify({
+            ...disc,
+            places: { ...disc.places, [place.key]: todayKey() },
+          });
+          albumPlacesComplete = Object.keys(disc.places).length + 1 === PLACES.length;
+          reaction = `🗺️ Fomos explorar e chegamos em: ${place.emoji} ${place.name}! ${place.line} (+5 🪙) 📖 Lugar novo no álbum!`;
+        } else {
+          reaction = `🗺️ Voltamos em ${place.emoji} ${place.name}! ${place.line} (+5 🪙)`;
+        }
+      }
       const db = ctx.db<typeof schema>();
       await savePet(ctx, {
         happiness: clamp(pet.happiness + game.happiness),
@@ -531,11 +1041,16 @@ export const Actions = {
         affection: clamp(pet.affection + game.affection),
         xp,
         level: levelFromXp(xp),
+        coins: pet.coins + 5,
         totalPlays: pet.totalPlays + 1,
         missionProgress: bumpProgress(pet, "play"),
+        discoveries: discoveriesJson,
         lastPlayedAt: new Date(),
         lastTickAt: new Date(),
       });
+      if (albumPlacesComplete) {
+        await addDiary(ctx, "album_places", "🗺️ Álbum de lugares completo! Explorou todos os cantinhos do mapa — nenhum segredo escapou.");
+      }
       await db.insert(schema.chatMessages).values({ role: "miku", text: reaction });
       ctx.invalidateQueries();
       return buildState(ctx, reaction);
@@ -558,7 +1073,7 @@ export const Actions = {
             "💜 Aaaah, que carinho bom! Meu coraçãozinho fez tum-tum!",
             "💜 Você é a melhor pessoa cuidadora do mundo!",
           ];
-      const reaction = pick(lines);
+      const reaction = `${pick(lines)} (+2 🪙)`;
       const xp = petRow.xp + 6;
       const db = ctx.db<typeof schema>();
       await savePet(ctx, {
@@ -566,6 +1081,7 @@ export const Actions = {
         happiness: clamp(petRow.happiness + 5),
         xp,
         level: levelFromXp(xp),
+        coins: petRow.coins + 2,
         totalPets: petRow.totalPets + 1,
         missionProgress: bumpProgress(petRow, "pet"),
         lastTickAt: new Date(),
@@ -653,6 +1169,7 @@ export const Actions = {
         happiness: clamp(petRow.happiness + 4),
         xp,
         level: levelFromXp(xp),
+        coins: petRow.coins + 3,
         totalChats: petRow.totalChats + 1,
         missionProgress: bumpProgress(petRow, "chat"),
         lastTickAt: new Date(),
@@ -680,16 +1197,146 @@ export const Actions = {
       }
       const gift = DAILY_GIFTS[Math.floor(Math.random() * DAILY_GIFTS.length)]!;
       const name = petRow.companionName ?? "Seu companheiro";
-      const reaction = `🎁 ${gift.emoji} Abrimos o presente do dia e dentro tinha ${gift.name}! ${name} guardou com todo carinho. +25 XP de presente!`;
+      const reaction = `🎁 ${gift.emoji} Abrimos o presente do dia e dentro tinha ${gift.name}! ${name} guardou com todo carinho. +25 XP e +30 🪙 de presente!`;
       const xp = petRow.xp + 25;
       const db = ctx.db<typeof schema>();
       await savePet(ctx, {
         xp,
         level: levelFromXp(xp),
+        coins: petRow.coins + 30,
         affection: clamp(petRow.affection + 6),
         happiness: clamp(petRow.happiness + 8),
         giftClaimed: 1,
         totalGifts: petRow.totalGifts + 1,
+        lastTickAt: new Date(),
+      });
+      await db.insert(schema.chatMessages).values({ role: "miku", text: reaction });
+      ctx.invalidateQueries();
+      return buildState(ctx, reaction);
+    },
+  }),
+
+  buyItem: defineAction({
+    description: "Buys a cosmetic shop item with the companion's in-game coins (never real money). Wearables are equipped right away; room items decorate the little room.",
+    request: z.object({ key: z.string().min(1).max(40) }),
+    response: stateResponse,
+    async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
+      let petRow = await ensurePet(ctx);
+      petRow = await applyDecay(ctx, petRow);
+      petRow = await ensureDaily(ctx, petRow);
+      requireHatched(petRow);
+      const item = SHOP_ITEMS.find((i) => i.key === args.key);
+      if (!item) throw new Error("Esse item não existe na lojinha. 🛍️");
+      const owned = parseInventory(petRow.inventory);
+      if (owned.includes(item.key)) {
+        throw new Error(`Você já tem ${item.name}! Tá guardadinho no quartinho. 💜`);
+      }
+      if (petRow.coins < item.price) {
+        throw new Error(
+          `Faltam ${item.price - petRow.coins} moedinhas pra ${item.name}. Cuida do seu companheiro e completa as missões do dia que elas vêm! 🪙`,
+        );
+      }
+      const name = petRow.companionName ?? "Seu companheiro";
+      const reaction =
+        item.category === "wear"
+          ? `🛍️ ${item.emoji} Compramos ${item.name} e ${name} já vestiu — ficou um charme!`
+          : `🛍️ ${item.emoji} ${item.name} chegou e já enfeita o quartinho de ${name}!`;
+      const db = ctx.db<typeof schema>();
+      await savePet(ctx, {
+        coins: petRow.coins - item.price,
+        inventory: JSON.stringify([...owned, item.key]),
+        equippedAccessory: item.category === "wear" ? item.key : petRow.equippedAccessory,
+        happiness: clamp(petRow.happiness + 6),
+        lastTickAt: new Date(),
+      });
+      await db.insert(schema.chatMessages).values({ role: "miku", text: reaction });
+      ctx.invalidateQueries();
+      return buildState(ctx, reaction);
+    },
+  }),
+
+  equipItem: defineAction({
+    description: "Equips one owned wearable accessory on the companion, or unequips the current one when key is null. Room items are always on display once owned.",
+    request: z.object({ key: z.string().min(1).max(40).nullable() }),
+    response: stateResponse,
+    async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
+      let petRow = await ensurePet(ctx);
+      petRow = await applyDecay(ctx, petRow);
+      petRow = await ensureDaily(ctx, petRow);
+      requireHatched(petRow);
+      const name = petRow.companionName ?? "Seu companheiro";
+      let reaction: string;
+      if (args.key === null) {
+        reaction = `🧺 ${name} guardou o acessório. Natural também é um charme!`;
+        await savePet(ctx, { equippedAccessory: null, lastTickAt: new Date() });
+      } else {
+        const item = SHOP_ITEMS.find((i) => i.key === args.key);
+        if (!item) throw new Error("Esse item não existe na lojinha. 🛍️");
+        if (item.category !== "wear") {
+          throw new Error(`${item.name} é do quartinho — ele já fica exposto lá, não precisa equipar. 🪴`);
+        }
+        if (!parseInventory(petRow.inventory).includes(item.key)) {
+          throw new Error(`Você ainda não tem ${item.name}. Passa na lojinha pra comprar com as moedinhas! 🪙`);
+        }
+        reaction = `✨ ${item.emoji} ${name} equipou ${item.name}! Tá se achando, olha só!`;
+        const db = ctx.db<typeof schema>();
+        await savePet(ctx, { equippedAccessory: item.key, lastTickAt: new Date() });
+        await db.insert(schema.chatMessages).values({ role: "miku", text: reaction });
+      }
+      ctx.invalidateQueries();
+      return buildState(ctx, reaction);
+    },
+  }),
+
+  playMinigame: defineAction({
+    description: "Reports the result of a client-side mini-game (memory match or snack catch). The server derives the star rating from the reported moves/time or score, and pays coins + happiness + XP for the first 3 rewarded plays per day; extra plays are just for fun.",
+    request: z.object({
+      game: z.enum(["memoria", "petisco"]),
+      score: z.number().int().min(0).max(200),
+      moves: z.number().int().min(0).max(200),
+      seconds: z.number().int().min(0).max(3600),
+    }),
+    response: stateResponse,
+    async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
+      let petRow = await ensurePet(ctx);
+      petRow = await applyDecay(ctx, petRow);
+      petRow = await ensureDaily(ctx, petRow);
+      requireHatched(petRow);
+      if (petRow.isSleeping) throw new Error("Seu companheiro está dormindo. Acorda ele primeiro pra jogar!");
+      if (petRow.energy < 8) throw new Error("Seu companheiro está exausto! Deixa ele descansar um pouquinho primeiro.");
+      const name = petRow.companionName ?? "Seu companheiro";
+      // Stars are derived on the server from the raw result, never trusted
+      // from the client: memory by moves/time, snack-catch by score.
+      let stars = 0;
+      let resultLine: string;
+      if (args.game === "memoria") {
+        if (args.moves < 4) throw new Error("Resultado estranho do jogo da memória. Joga de novo? 🧠");
+        stars = args.moves <= 7 && args.seconds <= 90 ? 3 : args.moves <= 11 ? 2 : 1;
+        resultLine = `🧠 Jogo da memória: ${args.moves} movimentos em ${args.seconds}s`;
+      } else {
+        stars = args.score >= 18 ? 3 : args.score >= 11 ? 2 : args.score >= 5 ? 1 : 0;
+        resultLine = `🍙 Pega-petisco: ${args.score} petiscos pegos`;
+      }
+      const starStr = "⭐".repeat(stars) + "☆".repeat(3 - stars);
+      const rewarded = petRow.minigameCount < 3;
+      const coinsGain = rewarded ? 4 + stars * 4 : 0;
+      const xpGain = rewarded ? 6 + stars * 3 : 0;
+      const reaction = rewarded
+        ? `${resultLine} — ${starStr}! ${name} se divertiu demais! +${coinsGain} 🪙 e +${xpGain} XP de mini-jogo!`
+        : `${resultLine} — ${starStr}! ${name} adorou jogar de novo — as recompensas de mini-jogo de hoje já foram todas, mas a diversão continua! 💜`;
+      const xp = petRow.xp + xpGain;
+      const db = ctx.db<typeof schema>();
+      await savePet(ctx, {
+        happiness: clamp(petRow.happiness + 6 + stars * 3),
+        energy: clamp(petRow.energy - 8),
+        affection: clamp(petRow.affection + 2),
+        xp,
+        level: levelFromXp(xp),
+        coins: petRow.coins + coinsGain,
+        totalPlays: petRow.totalPlays + 1,
+        missionProgress: bumpProgress(petRow, "play"),
+        minigameCount: rewarded ? petRow.minigameCount + 1 : petRow.minigameCount,
+        lastPlayedAt: new Date(),
         lastTickAt: new Date(),
       });
       await db.insert(schema.chatMessages).values({ role: "miku", text: reaction });

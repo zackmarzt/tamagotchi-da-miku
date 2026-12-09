@@ -29,6 +29,20 @@
       "when": 1796823730686,
       "tag": "0004_add_daily_missions_and_gentle_streak",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796856078567,
+      "tag": "0005_add_coins_and_shop",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796857685455,
+      "tag": "0006_add_minigames_diary_and_discoveries_album",
+      "breakpoints": true
     }
   ]
 }
