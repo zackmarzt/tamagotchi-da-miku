@@ -4,6 +4,7 @@ import * as schema from "./schema";
 
 const petShape = z.object({
   hatched: z.boolean(),
+  mode: z.string().nullable(),
   name: z.string().nullable(),
   persona: z.string().nullable(),
   images: z.object({
@@ -113,6 +114,15 @@ type PetRow = typeof schema.petState.$inferSelect;
 function clamp(v: number) {
   return Math.max(0, Math.min(100, Math.round(v)));
 }
+
+// Game modes, chosen on the setup screen before the egg and switchable later
+// in Settings: "economia" (token-saving: a ready-made standard companion,
+// drawn client-side as SVG — no image is ever generated) and "generativo"
+// (the companion's portraits are generated from the player's own Muse
+// description at hatch and at every evolution stage). Pets hatched before
+// this setting existed have game_mode null and behave as "generativo".
+const STANDARD_PERSONA =
+  "um companheirinho virtual redondinho e fofinho de cor violeta, com orelhinhas de estrelinha, um brotinho na cabecinha e bochechas rosadas — o personagem padrão do jogo: simpático, curioso, carinhoso e sempre animado pra uma aventurinha";
 
 // Growth stages. Each stage has its own set of mood portraits, generated
 // from the persona the player described at hatch time, so the companion
@@ -637,6 +647,7 @@ async function toPet(ctx: Ctx, p: PetRow, diary: Awaited<ReturnType<typeof loadD
   ]);
   return {
     hatched: p.hatched === 1,
+    mode: p.gameMode,
     name: p.companionName,
     persona: p.personaDesc,
     images: { happy, hungry, sleepy, playful },
@@ -682,8 +693,9 @@ async function buildState(ctx: Ctx, reaction: string | null) {
   let pet = await ensurePet(ctx);
   pet = await applyDecay(ctx, pet);
   pet = await ensureDaily(ctx, pet);
-  if (pet.hatched && pet.personaDesc) {
-    // Visual evolution: the first time the companion is seen at a stage
+  if (pet.hatched && pet.personaDesc && pet.gameMode !== "economia") {
+    // Visual evolution (Modo Generativo only — in Modo Economia no image is
+    // ever generated; the standard character is drawn by the client): the
     // beyond Filhotinho, generate that stage's four mood portraits from its
     // own hatch description — so a level-up visibly grows the pet, and a
     // companion hatched before this feature existed gets the art matching
@@ -1014,10 +1026,10 @@ export const Actions = {
   }),
 
   hatch: defineAction({
-    description: "Hatches the egg: saves the companion's name and persona description, generates its four mood portraits from that description, and starts its life.",
+    description: "Hatches the egg in the game mode chosen at setup: in Modo Generativo it saves the companion's name and persona description and generates its four mood portraits from that description; in Modo Economia de tokens it only saves the name and uses the ready-made standard character — no image is generated.",
     request: z.object({
       name: z.string().trim().min(1).max(30),
-      description: z.string().trim().min(10).max(600),
+      description: z.string().trim().max(600).optional(),
     }),
     response: stateResponse,
     async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
@@ -1025,17 +1037,35 @@ export const Actions = {
       if (existing.hatched) {
         throw new Error("Seu companheiro já nasceu! Recarrega a página pra ver ele. 🐣");
       }
-      const keys = await generateStageArt(ctx, args.description, "filhotinho");
+      const mode = existing.gameMode;
+      if (mode !== "economia" && mode !== "generativo") {
+        throw new Error("Primeiro escolhe o modo de jogo na tela de configuração: Economia de tokens ou Generativo! 🌿✨");
+      }
+      let persona: string;
+      let keys: StageArtSet | null = null;
+      if (mode === "generativo") {
+        const desc = (args.description ?? "").trim();
+        if (desc.length < 10) {
+          throw new Error("No modo Generativo, conta um pouquinho mais sobre o seu Muse (pelo menos 10 caracteres) pra gente gerar a arte dele 💜");
+        }
+        persona = desc;
+        keys = await generateStageArt(ctx, desc, "filhotinho");
+      } else {
+        // Modo Economia: no description, no generation — the standard
+        // character is drawn by the client and this persona only feeds the
+        // chat's personality.
+        persona = STANDARD_PERSONA;
+      }
       const now = new Date();
       await savePet(ctx, {
         hatched: 1,
         companionName: args.name,
-        personaDesc: args.description,
-        imgHappyKey: keys.happy ?? null,
-        imgHungryKey: keys.hungry ?? null,
-        imgSleepyKey: keys.sleepy ?? null,
-        imgPlayfulKey: keys.playful ?? null,
-        stageArt: JSON.stringify({ filhotinho: keys } satisfies StageArtMap),
+        personaDesc: persona,
+        imgHappyKey: keys?.happy ?? null,
+        imgHungryKey: keys?.hungry ?? null,
+        imgSleepyKey: keys?.sleepy ?? null,
+        imgPlayfulKey: keys?.playful ?? null,
+        stageArt: keys ? JSON.stringify({ filhotinho: keys } satisfies StageArtMap) : null,
         missionsDate: todayKey(now),
         missionProgress: null,
         giftClaimed: 0,
@@ -1067,6 +1097,51 @@ export const Actions = {
       );
       ctx.invalidateQueries();
       return buildState(ctx, greeting);
+    },
+  }),
+
+  setMode: defineAction({
+    description: "Saves the game mode chosen on the setup screen (before hatching) or switched later in Settings: 'economia' uses the ready-made standard character and never generates images; 'generativo' generates the companion's portraits from its stored description. Switching never deletes anything: generated art is kept and shown again if the player returns to Modo Generativo, and a companion hatched in Modo Economia gets its portraits generated from the standard description on the first switch.",
+    request: z.object({ mode: z.enum(["economia", "generativo"]) }),
+    response: stateResponse,
+    async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
+      let petRow = await ensurePet(ctx);
+      petRow = await applyDecay(ctx, petRow);
+      petRow = await ensureDaily(ctx, petRow);
+      if (petRow.gameMode === args.mode) {
+        return buildState(ctx, null);
+      }
+      await savePet(ctx, { gameMode: args.mode });
+      let reaction: string | null = null;
+      if (petRow.hatched) {
+        const db = ctx.db<typeof schema>();
+        const name = petRow.companionName ?? "Seu companheiro";
+        if (args.mode === "economia") {
+          reaction = `🌿 Modo Economia de tokens ativado! ${name} agora aparece como o companheirinho padrão do jogo — nenhuma imagem nova vai ser gerada. As artes dele ficam guardadas e voltam se você reativar o modo Generativo.`;
+        } else {
+          // Back to Generativo: if this companion never had generated art
+          // (hatched in Modo Economia), generate its birth portraits now
+          // from the stored description; buildState then lazily generates
+          // the current stage's set, exactly like a normal level-up.
+          const fresh = (await db.select().from(schema.petState).limit(1))[0]!;
+          if (!parseStageArt(fresh).filhotinho && fresh.personaDesc) {
+            const keys = await generateStageArt(ctx, fresh.personaDesc, "filhotinho");
+            if (keys.happy || keys.hungry || keys.sleepy || keys.playful) {
+              await savePet(ctx, {
+                imgHappyKey: keys.happy,
+                imgHungryKey: keys.hungry,
+                imgSleepyKey: keys.sleepy,
+                imgPlayfulKey: keys.playful,
+                stageArt: JSON.stringify({ filhotinho: keys } satisfies StageArtMap),
+              });
+            }
+          }
+          reaction = `✨ Modo Generativo ativado! ${name} volta a aparecer com as artes geradas a partir da descrição dele — e cada evolução vai gerar artes novas do jeitinho dele.`;
+        }
+        await db.insert(schema.chatMessages).values({ role: "miku", text: reaction });
+      }
+      ctx.invalidateQueries();
+      return buildState(ctx, reaction);
     },
   }),
 
@@ -1205,6 +1280,43 @@ export const Actions = {
         coins: petRow.coins + 2,
         totalPets: petRow.totalPets + 1,
         missionProgress: bumpProgress(petRow, "pet"),
+        lastTickAt: new Date(),
+      });
+      await db.insert(schema.chatMessages).values({ role: "miku", text: reaction });
+      ctx.invalidateQueries();
+      return buildState(ctx, reaction);
+    },
+  }),
+
+  sayHi: defineAction({
+    description: "Says hi to the companion (the 👋 Oi! button): it waves back with a greeting-specific reaction — distinct from the caress action — and gets a small happiness/affection boost. Counts toward the daily 'Conversar' mission, since a greeting starts a conversation.",
+    request: z.object({}),
+    response: stateResponse,
+    async handler(ctx): Promise<z.infer<typeof stateResponse>> {
+      let petRow = await ensurePet(ctx);
+      petRow = await applyDecay(ctx, petRow);
+      petRow = await ensureDaily(ctx, petRow);
+      requireHatched(petRow);
+      const lines = petRow.isSleeping
+        ? [
+            "💤 ...oi... sonhei que você chegava... zzz",
+            "💤 Hmm... oi... só mais cinco minutinhos de soninho... zzz",
+          ]
+        : [
+            "👋 Oiii! Que bom te ver! Meu dia já ficou melhor!",
+            "👋 Oi, oi! Eu tava bem aqui te esperando!",
+            "👋 Eba, você chegou! Pronto pra aventura de hoje?",
+            "👋 Oiii! Acenei com tanta alegria que quase caí pra trás!",
+          ];
+      const reaction = pick(lines);
+      const xp = petRow.xp + 4;
+      const db = ctx.db<typeof schema>();
+      await savePet(ctx, {
+        affection: clamp(petRow.affection + 2),
+        happiness: clamp(petRow.happiness + 4),
+        xp,
+        level: levelFromXp(xp),
+        missionProgress: bumpProgress(petRow, "chat"),
         lastTickAt: new Date(),
       });
       await db.insert(schema.chatMessages).values({ role: "miku", text: reaction });
@@ -1410,11 +1522,11 @@ export const Actions = {
   }),
 
   playMinigame: defineAction({
-    description: "Reports the result of a client-side mini-game (memory match or snack catch). The server derives the star rating from the reported moves/time or score, and pays coins + happiness + XP for the first 3 rewarded plays per day; extra plays are just for fun.",
+    description: "Reports the result of a client-side mini-game (memory match, snack catch, or the Muse Run endless runner). The server derives the star rating from the reported moves/time or score, and pays coins + happiness + XP for the first 3 rewarded plays per day; extra plays are just for fun.",
     request: z.object({
-      game: z.enum(["memoria", "petisco"]),
-      score: z.number().int().min(0).max(200),
-      moves: z.number().int().min(0).max(200),
+      game: z.enum(["memoria", "petisco", "corrida"]),
+      score: z.number().int().min(0).max(500),
+      moves: z.number().int().min(0).max(100000),
       seconds: z.number().int().min(0).max(3600),
     }),
     response: stateResponse,
@@ -1434,9 +1546,14 @@ export const Actions = {
         if (args.moves < 4) throw new Error("Resultado estranho do jogo da memória. Joga de novo? 🧠");
         stars = args.moves <= 7 && args.seconds <= 90 ? 3 : args.moves <= 11 ? 2 : 1;
         resultLine = `🧠 Jogo da memória: ${args.moves} movimentos em ${args.seconds}s`;
-      } else {
+      } else if (args.game === "petisco") {
         stars = args.score >= 18 ? 3 : args.score >= 11 ? 2 : args.score >= 5 ? 1 : 0;
         resultLine = `🍙 Pega-petisco: ${args.score} petiscos pegos`;
+      } else {
+        // Muse Run (endless runner): score = coins collected on the track,
+        // moves = distance in meters. Stars come from the coin haul.
+        stars = args.score >= 15 ? 3 : args.score >= 8 ? 2 : args.score >= 3 ? 1 : 0;
+        resultLine = `🏃 Corrida Muse Run: ${args.moves}m percorridos e ${args.score} moedinhas coletadas na pista`;
       }
       const starStr = "⭐".repeat(stars) + "☆".repeat(3 - stars);
       const rewarded = petRow.minigameCount < 3;

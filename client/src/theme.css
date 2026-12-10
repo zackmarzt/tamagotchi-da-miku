@@ -92,6 +92,14 @@
   25% { transform: rotate(-4deg); }
   75% { transform: rotate(4deg); }
 }
+@keyframes coin-spin {
+  0%, 100% { transform: scaleX(1); }
+  50% { transform: scaleX(0.2); }
+}
+@keyframes coin-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-7px); }
+}
 @keyframes fall-item {
   0% { transform: translateY(-52px) rotate(-8deg); }
   100% { transform: translateY(330px) rotate(10deg); }
@@ -104,10 +112,12 @@
 .anim-wiggle { animation: wiggle 0.5s ease-in-out; }
 .particle { animation: float-up 1.15s ease-out forwards; }
 .anim-fall { animation-name: fall-item; animation-timing-function: linear; animation-fill-mode: forwards; }
+.anim-coin { animation: coin-bob 0.85s ease-in-out infinite; }
+.anim-coin-spin { animation: coin-spin 0.95s ease-in-out infinite; display: inline-block; }
 .zzz { animation: zzz-float 2.8s ease-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
-  .anim-bounce-pet, .anim-sway, .anim-sleep, .anim-wiggle { animation: none; }
+  .anim-bounce-pet, .anim-sway, .anim-sleep, .anim-wiggle, .anim-coin, .anim-coin-spin { animation: none; }
   .particle, .zzz { animation-duration: 0.01s; }
 }
 

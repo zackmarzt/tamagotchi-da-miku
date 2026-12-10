@@ -3,6 +3,7 @@ import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 export const petState = sqliteTable("pet_state", {
   id: integer("id").primaryKey(),
   hatched: integer("hatched").notNull().default(0),
+  gameMode: text("game_mode"),
   companionName: text("companion_name"),
   personaDesc: text("persona_desc"),
   imgHappyKey: text("img_happy_key"),
