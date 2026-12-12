@@ -116,9 +116,40 @@
 .anim-coin-spin { animation: coin-spin 0.95s ease-in-out infinite; display: inline-block; }
 .zzz { animation: zzz-float 2.8s ease-out infinite; }
 
+/* ---- Atualização de Natal 🎄 ---- */
+@keyframes snow-fall {
+  0% { transform: translate3d(0, -4vh, 0); opacity: 0; }
+  8% { opacity: var(--flake-opacity, 0.9); }
+  92% { opacity: var(--flake-opacity, 0.9); }
+  100% { transform: translate3d(var(--flake-drift, 24px), 104vh, 0); opacity: 0; }
+}
+.snowflake {
+  position: absolute;
+  top: 0;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.9);
+  animation-name: snow-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+@keyframes light-twinkle {
+  0%, 100% { opacity: 1; filter: brightness(1.25); }
+  50% { opacity: 0.45; filter: brightness(0.85); }
+}
+.xmas-light { animation: light-twinkle 1.6s ease-in-out infinite; }
+@keyframes door-glow {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.85), 0 0 14px rgba(245, 158, 11, 0.55); }
+  50% { box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.45), 0 0 4px rgba(245, 158, 11, 0.25); }
+}
+.advent-door-ready { animation: door-glow 1.8s ease-in-out infinite; }
+
 @media (prefers-reduced-motion: reduce) {
   .anim-bounce-pet, .anim-sway, .anim-sleep, .anim-wiggle, .anim-coin, .anim-coin-spin { animation: none; }
   .particle, .zzz { animation-duration: 0.01s; }
+  .snowflake { display: none; }
+  .xmas-light, .advent-door-ready { animation: none; }
 }
 
 .screen-dots {

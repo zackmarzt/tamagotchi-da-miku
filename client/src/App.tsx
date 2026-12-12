@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
@@ -27,6 +27,79 @@ const MOOD_EMOJI: Record<string, string> = {
   sad: "😢",
   sleeping: "💤",
 };
+
+const XMAS_MOOD_PHRASES: Record<string, string> = {
+  happy: "Ho ho ho! As luzinhas de Natal me deixam tão feliz! 🎄",
+  playful: "Neve, luzinhas e você! Melhor época do ano, bora brincar! ❄️",
+  hungry: "Minha barriguinha tá pedindo um biscoito de gengibre... 🍪",
+  sleepy: "Bocejo... sonhar com o Papai Noel chegando de trenó... 🛷",
+  sad: "Tô meio tristinho... um chocolate quente e um carinho ajudava... 🍫",
+  sleeping: "Zzz... sonhando com a rena e as luzinhas... 🦌",
+};
+
+// Neve caindo sobre a página inteira (só na temporada de Natal, e dá pra
+// desligar nas Configurações). Flocos gerados uma vez, posições fixas.
+function Snowfall() {
+  const flakes = useMemo(
+    () =>
+      Array.from({ length: 42 }, (_, i) => {
+        const seed = (i * 2654435761) % 1000;
+        return {
+          left: (seed % 100) + (i % 3) * 0.3,
+          size: 3 + (seed % 5),
+          duration: 9 + (seed % 9),
+          delay: -((seed % 140) / 10),
+          drift: ((seed % 60) - 30) * 1.4,
+          opacity: 0.45 + (seed % 50) / 100,
+        };
+      }),
+    [],
+  );
+  return (
+    <div className="pointer-events-none fixed inset-0 z-40 overflow-hidden" aria-hidden>
+      {flakes.map((f, i) => (
+        <span
+          key={i}
+          className="snowflake"
+          style={
+            {
+              left: `${f.left}%`,
+              width: f.size,
+              height: f.size,
+              animationDuration: `${f.duration}s`,
+              animationDelay: `${f.delay}s`,
+              "--flake-drift": `${f.drift}px`,
+              "--flake-opacity": f.opacity,
+            } as CSSProperties
+          }
+        />
+      ))}
+    </div>
+  );
+}
+
+const XMAS_LIGHT_COLORS = ["#ef4444", "#f59e0b", "#22c55e", "#38bdf8", "#f472b6", "#facc15"];
+
+// Fiozinho de luzinhas coloridas piscando, pra enfeitar o aparelho e os cartões.
+function ChristmasLights({ count = 14 }: { count?: number }) {
+  return (
+    <div className="pointer-events-none flex items-start justify-between px-1" aria-hidden>
+      {Array.from({ length: count }, (_, i) => (
+        <span key={i} className="flex flex-col items-center">
+          <span className="block w-px bg-black/25" style={{ height: i % 2 === 0 ? 7 : 13 }} />
+          <span
+            className="xmas-light block h-2.5 w-2.5 rounded-full"
+            style={{
+              background: XMAS_LIGHT_COLORS[i % XMAS_LIGHT_COLORS.length],
+              boxShadow: `0 0 8px 2px ${XMAS_LIGHT_COLORS[i % XMAS_LIGHT_COLORS.length]}66`,
+              animationDelay: `${(i % 6) * 0.27}s`,
+            }}
+          />
+        </span>
+      ))}
+    </div>
+  );
+}
 
 // ---- Personagem padrão do Modo Economia de tokens ----
 // A ready-made companion drawn by hand as SVG: no image is ever generated
@@ -923,6 +996,13 @@ export function App() {
   const [confirmMode, setConfirmMode] = useState<"economia" | "generativo" | null>(null);
   const [minigame, setMinigame] = useState<"memoria" | "petisco" | "corrida" | null>(null);
   const [cardBusy, setCardBusy] = useState(false);
+  const [snowOn, setSnowOn] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("tama-neve-natal") !== "off";
+    } catch {
+      return true;
+    }
+  });
   const [cardError, setCardError] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const bubbleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -990,7 +1070,7 @@ export function App() {
     onError: (e) => setModeError(e instanceof Error ? e.message : "Não deu pra trocar o modo agora. Tenta de novo!"),
   });
   const feedMut = useMutation({
-    mutationFn: async (food: "onigiri" | "ramen" | "bolo" | "cafe" | "sorvete" | "pizza" | "pipoca" | "cha") => await api.feed({ food }),
+    mutationFn: async (food: "onigiri" | "ramen" | "bolo" | "cafe" | "sorvete" | "pizza" | "pipoca" | "cha" | "biscoito" | "chocolate") => await api.feed({ food }),
     onSuccess: (data) => applyResult(data, ["🍙", "💜", "✨"]),
     onError: (e) => setActionError(e instanceof Error ? e.message : "Não deu pra alimentar agora. Tenta de novo!"),
   });
@@ -1031,6 +1111,11 @@ export function App() {
     onSuccess: (data) => applyResult(data, ["🎁", "✨", "💜"]),
     onError: (e) => setActionError(e instanceof Error ? e.message : "Não deu pra abrir o presente agora. Tenta de novo!"),
   });
+  const adventMut = useMutation({
+    mutationFn: async (day: number) => await api.openAdvent({ day }),
+    onSuccess: (data) => applyResult(data, ["🎄", "🎁", "✨"]),
+    onError: (e) => setActionError(e instanceof Error ? e.message : "Não deu pra abrir a portinha agora. Tenta de novo!"),
+  });
   const buyMut = useMutation({
     mutationFn: async (key: string) => await api.buyItem({ key }),
     onSuccess: (data) => applyResult(data, ["🛍️", "🪙", "✨"]),
@@ -1049,7 +1134,28 @@ export function App() {
   });
 
   const busy =
-    feedMut.isPending || playMut.isPending || petMut.isPending || greetMut.isPending || sleepMut.isPending || giftMut.isPending || buyMut.isPending || equipMut.isPending || minigameMut.isPending;
+    feedMut.isPending || playMut.isPending || petMut.isPending || greetMut.isPending || sleepMut.isPending || giftMut.isPending || buyMut.isPending || equipMut.isPending || minigameMut.isPending || adventMut.isPending;
+
+  useEffect(() => {
+    if (!minigame) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setMinigame(null);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [minigame]);
+
+  function toggleSnow() {
+    setSnowOn((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("tama-neve-natal", next ? "on" : "off");
+      } catch {
+        // Sem localStorage, a escolha vale só pra esta visita.
+      }
+      return next;
+    });
+  }
 
   function onSendChat(ev: FormEvent) {
     ev.preventDefault();
@@ -1147,11 +1253,30 @@ export function App() {
     ];
     return (
       <div className="min-h-screen bg-[var(--bg)]">
+        {pet.christmas.active && snowOn && <Snowfall />}
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         <main className="mx-auto w-full max-w-md px-4 pb-10 sm:max-w-lg">
           <section aria-label="Configuração inicial do Tamagotchi" className="pt-6">
             <div className="screen-dots relative overflow-hidden rounded-[28px] border-4 border-[#2e1065]/70 bg-[#ede9fe] px-5 pb-6 pt-8 shadow-inner dark:bg-[#221a3f]">
-              <div className="anim-sway text-center text-[110px] leading-none" aria-hidden>🥚</div>
+              {pet.christmas.active && <ChristmasLights />}
+              <div className="relative text-center">
+                <span className="anim-sway inline-block text-[110px] leading-none" aria-hidden>🥚</span>
+                {pet.christmas.active && (
+                  <span className="absolute left-1/2 top-1 -translate-x-[8%] rotate-12 text-5xl" aria-hidden>🎀</span>
+                )}
+              </div>
+              {pet.christmas.active && (
+                <p className="font-display mt-2 text-center text-sm font-bold text-[#b91c1c] dark:text-[#fca5a5]">
+                  🎄 Atualização de Natal no ar!{" "}
+                  {pet.christmas.daysUntil === 0
+                    ? "Hoje é Natal!"
+                    : pet.christmas.daysUntil === 1
+                      ? "Amanhã é Natal!"
+                      : pet.christmas.daysUntil !== null
+                        ? `Faltam ${pet.christmas.daysUntil} dias pro Natal!`
+                        : "Boas festas!"}
+                </p>
+              )}
               <h1 className="font-display mt-4 text-center text-2xl font-bold text-[#241b3a] dark:text-[#f1ecff]">
                 Antes de chocar: como você quer jogar?
               </h1>
@@ -1248,11 +1373,30 @@ export function App() {
   if (!pet.hatched) {
     return (
       <div className="min-h-screen bg-[var(--bg)]">
+        {pet.christmas.active && snowOn && <Snowfall />}
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         <main className="mx-auto w-full max-w-md px-4 pb-10 sm:max-w-lg">
           <section aria-label="Chocar o ovo do seu companheiro" className="pt-6">
             <div className="screen-dots relative overflow-hidden rounded-[28px] border-4 border-[#2e1065]/70 bg-[#ede9fe] px-5 pb-6 pt-8 shadow-inner dark:bg-[#221a3f]">
-              <div className="anim-sway text-center text-[110px] leading-none" aria-hidden>🥚</div>
+              {pet.christmas.active && <ChristmasLights />}
+              <div className="relative text-center">
+                <span className="anim-sway inline-block text-[110px] leading-none" aria-hidden>🥚</span>
+                {pet.christmas.active && (
+                  <span className="absolute left-1/2 top-1 -translate-x-[8%] rotate-12 text-5xl" aria-hidden>🎀</span>
+                )}
+              </div>
+              {pet.christmas.active && (
+                <p className="font-display mt-2 text-center text-sm font-bold text-[#b91c1c] dark:text-[#fca5a5]">
+                  🎄 Atualização de Natal no ar!{" "}
+                  {pet.christmas.daysUntil === 0
+                    ? "Hoje é Natal!"
+                    : pet.christmas.daysUntil === 1
+                      ? "Amanhã é Natal!"
+                      : pet.christmas.daysUntil !== null
+                        ? `Faltam ${pet.christmas.daysUntil} dias pro Natal!`
+                        : "Boas festas!"}
+                </p>
+              )}
               <h1 className="font-display mt-4 text-center text-2xl font-bold text-[#241b3a] dark:text-[#f1ecff]">
                 Tem alguém dentro deste ovo...
               </h1>
@@ -1369,7 +1513,9 @@ export function App() {
   const petName = pet.name ?? "Seu companheiro";
   const img = moodImage(pet);
   const xpInLevel = pet.xp % 60;
-  const bubbleText = bubble ?? MOOD_PHRASES[pet.mood] ?? MOOD_PHRASES.happy;
+  const xmas = pet.christmas.active;
+  const bubbleText =
+    bubble ?? (xmas ? XMAS_MOOD_PHRASES[pet.mood] : undefined) ?? MOOD_PHRASES[pet.mood] ?? MOOD_PHRASES.happy;
 
   async function downloadCard() {
     const p = pet;
@@ -1383,10 +1529,25 @@ export function App() {
       const g = canvas.getContext("2d");
       if (!g) throw new Error("no 2d context");
       const grad = g.createLinearGradient(0, 0, 0, 820);
-      grad.addColorStop(0, "#a78bfa");
-      grad.addColorStop(1, "#5b21b6");
+      if (xmas) {
+        grad.addColorStop(0, "#b91c1c");
+        grad.addColorStop(0.55, "#7c3aed");
+        grad.addColorStop(1, "#166534");
+      } else {
+        grad.addColorStop(0, "#a78bfa");
+        grad.addColorStop(1, "#5b21b6");
+      }
       g.fillStyle = grad;
       g.fillRect(0, 0, 640, 820);
+      if (xmas) {
+        g.fillStyle = "rgba(255,255,255,0.85)";
+        for (let i = 0; i < 70; i++) {
+          const seed = (i * 2654435761) % 1000;
+          g.beginPath();
+          g.arc((seed % 640) + (i % 7), (seed * 7) % 820, 2 + (seed % 3), 0, Math.PI * 2);
+          g.fill();
+        }
+      }
       g.beginPath();
       g.roundRect(36, 36, 568, 748, 36);
       g.fillStyle = "#ffffff";
@@ -1439,7 +1600,7 @@ export function App() {
       lines.slice(0, 3).forEach((l, i) => g.fillText(`“${l}${i === lines.slice(0, 3).length - 1 ? "”" : ""}`, 320, 632 + i * 38));
       g.font = "500 22px Fredoka, sans-serif";
       g.fillStyle = "#6f6690";
-      g.fillText("Meu companheirinho Tamagotchi 💜", 320, 756);
+      g.fillText(xmas ? "🎄 Feliz Natal! · Meu companheirinho Tamagotchi 💜" : "Meu companheirinho Tamagotchi 💜", 320, 756);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
       if (!blob) throw new Error("no blob");
       const file = new File([blob], `cartao-${petName.toLowerCase().replace(/\s+/g, "-")}.png`, { type: "image/png" });
@@ -1463,30 +1624,55 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[var(--bg)]">
+      {xmas && snowOn && <Snowfall />}
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
       <main className="mx-auto w-full max-w-md px-4 pb-10 sm:max-w-lg">
         {/* Status strip */}
-        <div className="flex items-center justify-between gap-2 pt-4">
-          <div className="flex items-center gap-2">
-            <span className="font-display rounded-full bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-[var(--on-accent)] shadow">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-display whitespace-nowrap rounded-full bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-[var(--on-accent)] shadow">
               Nv. {pet.level}
             </span>
-            <span className="font-display rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-semibold text-[var(--text)] shadow-sm">
+            <span className="font-display whitespace-nowrap rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-semibold text-[var(--text)] shadow-sm">
               {pet.stage}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span
-              className="font-display rounded-full bg-amber-300 px-3 py-1.5 text-sm font-bold text-amber-900 shadow-sm"
+              className="font-display whitespace-nowrap rounded-full bg-amber-300 px-3 py-1.5 text-sm font-bold text-amber-900 shadow-sm"
               title="Moedinhas do jogo — ganha cuidando do seu companheiro e completando as missões do dia"
             >
               🪙 {pet.coins}
             </span>
-            <span className="font-display rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-semibold text-[var(--text)] shadow-sm">
+            <span className="font-display whitespace-nowrap rounded-full bg-[var(--surface)] px-3 py-1.5 text-sm font-semibold text-[var(--text)] shadow-sm">
               {pet.ageDays === 0 ? "Nasceu hoje! 🥚" : pet.ageDays === 1 ? "1 dia de vida" : `${pet.ageDays} dias de vida`}
             </span>
           </div>
         </div>
+
+        {xmas && (
+          <section
+            aria-label="Atualização de Natal"
+            className="mt-4 overflow-hidden rounded-3xl shadow-md ring-1 ring-black/10"
+            style={{ background: "linear-gradient(120deg, #b91c1c 0%, #7c3aed 55%, #166534 130%)" }}
+          >
+            <div className="px-4 pt-1">
+              <ChristmasLights count={16} />
+            </div>
+            <div className="px-4 pb-4 pt-1 text-center text-white">
+              <p className="font-display text-lg font-bold">🎄 Atualização de Natal chegou!</p>
+              <p className="mx-auto mt-0.5 max-w-sm text-sm leading-relaxed text-white/90">
+                {pet.christmas.daysUntil === 0
+                  ? `Hoje é Natal! 🎅 Abre a portinha 25 do calendário do advento e comemora com ${petName}!`
+                  : pet.christmas.daysUntil === 1
+                    ? `Amanhã é Natal! 🎅 ${petName} já tá de olho na portinha 25 do calendário do advento...`
+                    : pet.christmas.daysUntil !== null
+                      ? `Faltam ${pet.christmas.daysUntil} dias pro Natal! Todo dia tem uma portinha nova no calendário do advento, comidinhas natalinas, a rena de visita e itens de Natal na lojinha. ❄️`
+                      : `Boas festas! 🎅 Ainda dá pra abrir as portinhas do calendário do advento e aproveitar as comidinhas de Natal com ${petName}.`}
+              </p>
+            </div>
+          </section>
+        )}
 
         {/* The egg device */}
         <section aria-label={`Tamagotchi de ${petName}`} className="relative mx-auto mt-4 w-full max-w-[400px]">
@@ -1499,9 +1685,17 @@ export function App() {
           >
             {/* chain hole */}
             <div className="absolute left-1/2 top-2.5 h-4 w-8 -translate-x-1/2 rounded-full bg-[#2e1065]/50 shadow-inner" aria-hidden />
+            {xmas && (
+              <div className="absolute inset-x-8 top-4" aria-hidden>
+                <ChristmasLights count={12} />
+              </div>
+            )}
 
             {/* Screen */}
-            <div className="screen-dots relative overflow-hidden rounded-[28px] border-4 border-[#2e1065]/70 bg-[#ede9fe] shadow-inner dark:bg-[#221a3f]">
+            <div
+              className="screen-dots relative overflow-hidden rounded-[28px] border-4 border-[#2e1065]/70 bg-[#ede9fe] shadow-inner dark:bg-[#221a3f]"
+              style={xmas ? { backgroundImage: "linear-gradient(180deg, rgba(185,28,28,0.10), rgba(22,101,52,0.12))" } : undefined}
+            >
               <div className="flex items-center justify-between px-3 pt-2.5">
                 <span className="font-display rounded-full bg-white/80 px-2.5 py-1 text-xs font-bold text-[#5b21b6] dark:bg-white/10 dark:text-[#c4b5fd]">
                   {pet.isSleeping ? "🌙" : "☀️"} {pet.moodLabel}
@@ -1567,22 +1761,34 @@ export function App() {
                     body: "right-[6%] top-[42%] text-5xl",
                   };
                   const roomClass = [
-                    "bottom-0 left-1 text-3xl",
-                    "bottom-0 right-1 text-3xl",
-                    "bottom-0 left-1/2 -translate-x-1/2 text-3xl",
+                    "bottom-0 left-0 text-3xl",
+                    "bottom-0 right-0 text-3xl",
+                    "bottom-0 left-[16%] text-3xl",
+                    "bottom-0 right-[16%] text-3xl",
+                    "bottom-8 left-0 text-3xl",
+                    "bottom-8 right-0 text-3xl",
                   ];
                   return (
                     <>
                       {room.map((item, idx) => (
                         <span
                           key={item.key}
-                          className={`pointer-events-none absolute z-10 drop-shadow ${roomClass[idx] ?? roomClass[2]}`}
+                          className={`pointer-events-none absolute z-10 drop-shadow ${roomClass[idx] ?? roomClass[2]} ${item.key === "arvore-natal" ? "text-5xl" : ""}`}
                           title={item.name}
                           aria-hidden
                         >
                           {item.emoji}
                         </span>
                       ))}
+                      {xmas && worn?.slot !== "head" && (
+                        <span
+                          className="pointer-events-none absolute left-1/2 top-[1%] z-20 -translate-x-[30%] rotate-[14deg] text-6xl drop-shadow-[0_4px_6px_rgba(46,16,101,0.3)]"
+                          role="img"
+                          aria-label={`${petName} com gorro de Natal`}
+                        >
+                          🎅
+                        </span>
+                      )}
                       {worn && (
                         <span
                           className={`pointer-events-none absolute z-20 drop-shadow-[0_4px_6px_rgba(46,16,101,0.3)] ${slotClass[worn.slot] ?? slotClass.head}`}
@@ -1606,10 +1812,12 @@ export function App() {
                 <div>
                   <div className="mb-1 flex items-center justify-between">
                     <span className="font-display text-[13px] font-semibold text-[var(--text)]">⭐ Evolução</span>
-                    <span className="font-display text-[13px] font-bold text-[var(--dim)]">{xpInLevel}/60 XP pro Nv. {pet.level + 1}</span>
+                    <span className="font-display text-[13px] font-bold text-[var(--dim)]">
+                      {pet.level >= 20 ? "Nível máximo! 🌟" : `${xpInLevel}/60 XP pro Nv. ${pet.level + 1}`}
+                    </span>
                   </div>
                   <div className="h-3 overflow-hidden rounded-full bg-black/10 dark:bg-white/10" role="progressbar" aria-label="Progresso de evolução" aria-valuenow={xpInLevel} aria-valuemin={0} aria-valuemax={60}>
-                    <div className="h-full rounded-full bg-[#7c3aed] transition-all duration-700" style={{ width: `${(xpInLevel / 60) * 100}%` }} />
+                    <div className="h-full rounded-full bg-[#7c3aed] transition-all duration-700" style={{ width: `${pet.level >= 20 ? 100 : (xpInLevel / 60) * 100}%` }} />
                   </div>
                 </div>
               </div>
@@ -1669,6 +1877,74 @@ export function App() {
           </p>
         )}
 
+        {/* Calendário do advento 🎄 */}
+        {xmas && (
+          <section aria-label={`Calendário do advento de ${petName}`} className="mt-6">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-bold text-[var(--text)]">🎁 Calendário do advento</h2>
+              <span className="font-display rounded-full bg-[#b91c1c] px-3 py-1.5 text-xs font-bold text-white shadow-sm">
+                {pet.christmas.adventOpenedCount}/25 portinhas
+              </span>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+              Uma surpresinha por dia até o Natal: moedinhas, XP e uma lembrancinha pra {petName}. Esqueceu algum dia?
+              Sem problema — as portinhas de dias passados continuam abrindo até 26 de dezembro. E a do dia 25 é o
+              presentão... 🎅
+            </p>
+            <div className="mt-2 overflow-hidden rounded-3xl shadow-sm ring-1 ring-[var(--border)]" style={{ background: "linear-gradient(160deg, #14532d 0%, #166534 45%, #7c3aed 130%)" }}>
+              <div className="px-3 pt-1">
+                <ChristmasLights count={16} />
+              </div>
+              <div className="grid grid-cols-5 gap-2 p-3 pt-2">
+                {pet.christmas.doors.map((door) => {
+                  const ready = door.available && !door.opened;
+                  return (
+                    <button
+                      key={door.day}
+                      type="button"
+                      disabled={!ready || adventMut.isPending}
+                      onClick={() => adventMut.mutate(door.day)}
+                      aria-label={
+                        door.opened
+                          ? `Portinha do dia ${door.day} aberta: ${door.label}`
+                          : ready
+                            ? `Abrir a portinha do dia ${door.day} do calendário do advento`
+                            : `Portinha do dia ${door.day}, abre em ${door.day} de dezembro`
+                      }
+                      title={door.opened ? door.label : ready ? "Abrir a surpresinha!" : `Abre em ${door.day} de dezembro`}
+                      className={`flex min-h-[64px] flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-2 transition ${
+                        door.opened
+                          ? "bg-white/90 dark:bg-white/85"
+                          : ready
+                            ? "advent-door-ready bg-[#b91c1c] active:scale-95"
+                            : "bg-white/15"
+                      } ${door.day === 25 && !door.opened ? "ring-2 ring-amber-300" : ""} disabled:cursor-default`}
+                    >
+                      <span className="text-2xl leading-none" aria-hidden>
+                        {door.opened ? door.emoji : ready ? "🎁" : "🔒"}
+                      </span>
+                      <span
+                        className={`font-display text-xs font-bold ${
+                          door.opened ? "text-[#14532d]" : ready ? "text-white" : "text-white/70"
+                        }`}
+                      >
+                        {door.day}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="px-4 pb-3 text-center text-xs font-medium text-white/85">
+                {pet.christmas.adventOpenedCount === 25
+                  ? "🎄 Calendário completo! Feliz Natal pra vocês!"
+                  : pet.christmas.doors.some((d) => d.available && !d.opened)
+                    ? "Tem portinha brilhando esperando pra abrir! ✨"
+                    : "A próxima portinha abre amanhã. 🎁"}
+              </p>
+            </div>
+          </section>
+        )}
+
         {/* Feed */}
         <section aria-label={`Alimentar ${petName}`} className="mt-6">
           <h2 className="font-display text-lg font-bold text-[var(--text)]">🍽️ Alimentar</h2>
@@ -1689,7 +1965,7 @@ export function App() {
                 key={f.key}
                 type="button"
                 aria-label={`Dar ${f.label} pra ${petName}`}
-                disabled={busy}
+                disabled={busy || pet.isSleeping}
                 onClick={() => feedMut.mutate(f.key)}
                 className="flex min-h-[76px] flex-col items-center justify-center gap-1 rounded-3xl bg-[var(--surface)] px-1 py-3 shadow-sm ring-1 ring-[var(--border)] transition active:scale-95 disabled:opacity-60"
               >
@@ -1698,6 +1974,35 @@ export function App() {
               </button>
             ))}
           </div>
+          {xmas && (
+            <>
+              <h3 className="font-display mt-3 text-base font-bold text-[var(--text)]">🎄 Comidinhas de Natal</h3>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { key: "biscoito", emoji: "🍪", label: "Biscoito de gengibre" },
+                    { key: "chocolate", emoji: "🍫", label: "Chocolate quente" },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    aria-label={`Dar ${f.label} pra ${petName}`}
+                    disabled={busy || pet.isSleeping}
+                    onClick={() => feedMut.mutate(f.key)}
+                    className="flex min-h-[76px] flex-col items-center justify-center gap-1 rounded-3xl bg-[#fef2f2] px-1 py-3 shadow-sm ring-1 ring-red-200 transition active:scale-95 disabled:opacity-60 dark:bg-red-950/40 dark:ring-red-900"
+                  >
+                    <span className="text-3xl" aria-hidden>{f.emoji}</span>
+                    <span className="font-display text-xs font-semibold text-[var(--text)]">{f.label}</span>
+                    <span className="text-[11px] font-semibold text-[#b91c1c] dark:text-[#fca5a5]">🎄 Edição de Natal</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          {pet.isSleeping && (
+            <p className="mt-2 text-center text-xs text-[var(--dim)]">💤 {petName} tá dormindo — acorda ele no botão ☀️ pra comer e brincar.</p>
+          )}
         </section>
 
         {/* Play */}
@@ -1715,7 +2020,7 @@ export function App() {
                 key={g.key}
                 type="button"
                 aria-label={`Brincar de ${g.label} com ${petName}`}
-                disabled={busy}
+                disabled={busy || pet.isSleeping || pet.energy < 15}
                 onClick={() => playMut.mutate(g.key)}
                 className="flex min-h-[76px] flex-col items-center justify-center gap-1 rounded-3xl bg-[var(--surface)] px-1 py-3 shadow-sm ring-1 ring-[var(--border)] transition active:scale-95 disabled:opacity-60"
               >
@@ -1730,15 +2035,19 @@ export function App() {
 
           <h3 className="font-display mt-4 text-base font-bold text-[var(--text)]">⭐ Mini-jogos</h3>
           <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">
-            {pet.minigamesLeftToday > 0
+            {pet.isSleeping
+              ? `💤 ${petName} tá dormindo — acorda ele pra jogar os mini-jogos.`
+              : pet.energy < 8
+                ? `🥱 ${petName} tá exausto — deixa ele descansar um pouquinho antes dos mini-jogos.`
+                : pet.minigamesLeftToday > 0
               ? `Jogos rápidos de verdade, com estrelinhas e recompensa em 🪙: ainda restam ${pet.minigamesLeftToday} ${pet.minigamesLeftToday === 1 ? "jogo com recompensa" : "jogos com recompensa"} hoje.`
-              : "As recompensas de mini-jogo de hoje já foram todas — mas dá pra jogar quantas vezes quiser, só pela diversão! 💜"}
+                : "As recompensas de mini-jogo de hoje já foram todas — mas dá pra jogar quantas vezes quiser, só pela diversão! 💜"}
           </p>
           <div className="mt-2 grid grid-cols-3 gap-2">
             <button
               type="button"
               aria-label={`Jogar o jogo da memória com ${petName}`}
-              disabled={busy}
+              disabled={busy || pet.isSleeping || pet.energy < 8}
               onClick={() => setMinigame("memoria")}
               className="flex min-h-[76px] flex-col items-center justify-center gap-1 rounded-3xl bg-[var(--surface)] px-1 py-3 shadow-sm ring-1 ring-[var(--border)] transition active:scale-95 disabled:opacity-60"
             >
@@ -1749,7 +2058,7 @@ export function App() {
             <button
               type="button"
               aria-label={`Jogar pega-petisco com ${petName}`}
-              disabled={busy}
+              disabled={busy || pet.isSleeping || pet.energy < 8}
               onClick={() => setMinigame("petisco")}
               className="flex min-h-[76px] flex-col items-center justify-center gap-1 rounded-3xl bg-[var(--surface)] px-1 py-3 shadow-sm ring-1 ring-[var(--border)] transition active:scale-95 disabled:opacity-60"
             >
@@ -1760,7 +2069,7 @@ export function App() {
             <button
               type="button"
               aria-label={`Jogar Muse Run, a corrida infinita, com ${petName}`}
-              disabled={busy}
+              disabled={busy || pet.isSleeping || pet.energy < 8}
               onClick={() => setMinigame("corrida")}
               className="flex min-h-[76px] flex-col items-center justify-center gap-1 rounded-3xl bg-[var(--surface)] px-1 py-3 shadow-sm ring-1 ring-[var(--border)] transition active:scale-95 disabled:opacity-60"
             >
@@ -1851,6 +2160,9 @@ export function App() {
                 <span className="mt-0.5 flex-1 text-xs leading-snug text-[var(--dim)]">{item.blurb}</span>
                 <span className="mt-1 text-[11px] font-semibold text-[var(--dim)]">
                   {item.category === "wear" ? "👕 Acessório" : "🪴 Quartinho"}
+                  {item.seasonal && (
+                    <span className="ml-1.5 rounded-full bg-[#b91c1c] px-1.5 py-0.5 text-[10px] font-bold text-white">🎄 Natal</span>
+                  )}
                 </span>
                 {!item.owned ? (
                   <button
@@ -1965,7 +2277,19 @@ export function App() {
             )}
           </div>
 
-          <div className="mt-3 overflow-hidden rounded-3xl shadow-sm ring-1 ring-[var(--border)]" style={{ background: "linear-gradient(160deg, #a78bfa 0%, #7c3aed 55%, #5b21b6 100%)" }}>
+          <div
+            className="mt-3 overflow-hidden rounded-3xl shadow-sm ring-1 ring-[var(--border)]"
+            style={{
+              background: xmas
+                ? "linear-gradient(160deg, #b91c1c 0%, #7c3aed 55%, #166534 130%)"
+                : "linear-gradient(160deg, #a78bfa 0%, #7c3aed 55%, #5b21b6 100%)",
+            }}
+          >
+            {xmas && (
+              <div className="px-3 pt-1">
+                <ChristmasLights count={16} />
+              </div>
+            )}
             <div className="m-3 rounded-[24px] bg-white p-4 text-center dark:bg-[#f5f2ff]">
               {img.src ? (
                 <img src={img.src} alt={img.alt} className="mx-auto h-36 w-36 object-contain" draggable={false} />
@@ -1992,6 +2316,7 @@ export function App() {
                 {cardBusy ? "Gerando o cartão..." : "🎴 Baixar / compartilhar cartão"}
               </button>
               <p className="mt-2 text-center text-xs leading-relaxed text-white/85">
+                {xmas ? "🎄 O cartão sai em edição de Natal, com luzinhas e neve! " : ""}
                 O cartão só tem o que você criou no jogo: nome, estágio, idade, humor e a arte do seu companheiro. Nada de dados pessoais. 💜
               </p>
               {cardError && (
@@ -2062,9 +2387,50 @@ export function App() {
           </p>
         </section>
 
+        {/* Como jogar — pra quem acabou de chegar */}
+        <section aria-label="Como jogar" className="mt-6">
+          <details className="rounded-3xl bg-[var(--surface)] shadow-sm ring-1 ring-[var(--border)]">
+            <summary className="font-display flex min-h-12 cursor-pointer items-center px-4 text-base font-bold text-[var(--text)]">
+              ❓ Como jogar
+            </summary>
+            <div className="space-y-2 px-4 pb-4 text-sm leading-relaxed text-[var(--dim)]">
+              <p>🥚 <strong className="text-[var(--text)]">O ciclo é simples:</strong> alimenta, brinca, faz carinho, conversa e coloca {petName} pra dormir. Cuidando, ele ganha XP, sobe de nível e <strong className="text-[var(--text)]">evolui de visual</strong> a cada estágio — de Filhotinho a Aventureiro Lendário.</p>
+              <p>🎯 <strong className="text-[var(--text)]">Todo dia</strong> tem 3 missõezinhas e um presente pra abrir. A sequência de dias de cuidado é gentil: faltar um dia não zera nada, e nada que você conquistou é tirado.</p>
+              <p>🪙 <strong className="text-[var(--text)]">Moedinhas</strong> vêm do cuidado, das missões e dos mini-jogos (memória, pega-petisco e a corrida Muse Run) — e compram acessórios e enfeites na lojinha. É tudo moeda do jogo, sem dinheiro de verdade.</p>
+              <p>🔍 <strong className="text-[var(--text)]">Explorar</strong> descobre lugares novos, provar comidas e receber visitas enche o álbum de descobertas, e os marcos da vida de {petName} vão pro diário de aventuras sozinhos.</p>
+              <p>🎄 <strong className="text-[var(--text)]">Em dezembro</strong> o jogo entra em clima de Natal: neve, luzinhas, calendário do advento com uma surpresa por dia, comidinhas natalinas e a rena de visita.</p>
+              <p>💜 Cada pessoa que joga tem o <strong className="text-[var(--text)]">próprio companheiro</strong>: no modo Generativo ele nasce da descrição do Muse dela; no modo Economia, é o companheirinho padrão, sem gastar tokens de imagem.</p>
+            </div>
+          </details>
+        </section>
+
         {/* Settings — game mode */}
         <section aria-label="Configurações do jogo" className="mt-6">
           <h2 className="font-display text-lg font-bold text-[var(--text)]">⚙️ Configurações</h2>
+          {xmas && (
+            <div className="mt-2 flex items-center justify-between gap-3 rounded-3xl bg-[var(--surface)] p-4 shadow-sm ring-1 ring-[var(--border)]">
+              <div>
+                <p className="font-display text-sm font-bold text-[var(--text)]">❄️ Neve de Natal</p>
+                <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">
+                  Os floquinhos caindo sobre a página. Desliga se preferir a tela limpinha.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={snowOn}
+                aria-label="Neve de Natal caindo na página"
+                onClick={toggleSnow}
+                className={`relative h-8 w-14 shrink-0 rounded-full transition ${snowOn ? "bg-[#166534]" : "bg-black/20 dark:bg-white/20"}`}
+              >
+                <span
+                  className="absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all"
+                  style={{ left: snowOn ? 26 : 4 }}
+                  aria-hidden
+                />
+              </button>
+            </div>
+          )}
           <div className="mt-2 rounded-3xl bg-[var(--surface)] p-4 shadow-sm ring-1 ring-[var(--border)]">
             {(() => {
               const effectiveMode = pet.mode ?? "generativo";

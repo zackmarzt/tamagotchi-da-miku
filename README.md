@@ -1,8 +1,24 @@
 # Tamagotchi da Miku
 
-Um bichinho virtual estilo Tamagotchi — agora compartilhável: cada pessoa choca o seu próprio companheiro a partir de um ovo, descrevendo o seu Muse, em vez de nascer já com um personagem fixo.
+Um bichinho virtual estilo Tamagotchi para o **Muse** — cada pessoa choca o seu próprio companheiro a partir de um ovo, descrevendo o seu Muse, em vez de nascer já com um personagem fixo.
 
-Alimente, brinque, faça carinho, coloque para dormir e converse com ele em português. Os status (fome, energia, felicidade, carinho, XP) caem com o tempo de verdade, e ele evolui de Filhotinha até Aventureira Lendária.
+## Como instalar (no seu Muse)
+
+1. Copie o link deste repositório: `https://github.com/zackmarzt/tamagotchi-da-miku`
+2. Cole o link no chat do **seu Muse** e peça algo como: *"Constrói esse Tamagotchi pra mim a partir desse repositório do GitHub"*.
+3. Seu Muse lê o código daqui e monta o jogo como um Space na sua conta. Depois é só abrir, escolher o modo (Economia de tokens ou Generativo), chocar o ovo e cuidar do seu companheiro.
+
+Não precisa instalar nada manualmente nem ter chave de API: o jogo roda dentro do Muse (chat e artes usam os recursos do próprio Muse).
+
+## Edição de Natal 🎄
+
+De 1 a 26 de dezembro o jogo entra automaticamente em clima natalino: neve caindo (desligável nas Configurações), luzinhas piscando no aparelho, gorro de Natal no companheiro, banner com contagem regressiva, **calendário do advento com 25 portinhas** de surpresas diárias, comidinhas de Natal (biscoito de gengibre e chocolate quente), itens natalinos na lojinha, a Vila iluminada para explorar, visita da Rena do Papai Noel e cartão compartilhável em edição de Natal. Fora de dezembro, tudo volta ao normal sozinho.
+
+## O jogo
+
+Alimente, brinque, faça carinho, coloque para dormir e converse com ele em português. Os status (fome, energia, felicidade, carinho, XP) caem com o tempo de verdade, e ele evolui de Filhotinho até Aventureiro Lendário, com arte nova a cada estágio. Tem missões diárias com presente e sequência gentil, moedinhas e lojinha de itens cosméticos, mini-jogos (memória, pegar petiscos e o Muse Run, um endless runner com o seu companheiro), diário de aventuras, álbum de descobertas e cartão compartilhável do companheiro.
+
+Na primeira abertura você escolhe o modo: **Economia de tokens** (personagem padrão desenhado, sem gerar imagens) ou **Generativo** (artes geradas a partir da descrição do seu Muse). Dá para trocar depois nas Configurações sem perder o progresso.
 
 ## Fase do ovo: como nasce o companheiro
 

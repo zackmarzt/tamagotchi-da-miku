@@ -89,8 +89,26 @@ const petShape = z.object({
         price: z.number(),
         category: z.string(),
         slot: z.string(),
+        seasonal: z.boolean(),
         owned: z.boolean(),
         equipped: z.boolean(),
+      }),
+    ),
+  }),
+  christmas: z.object({
+    active: z.boolean(),
+    daysUntil: z.number().nullable(),
+    todayDay: z.number().nullable(),
+    adventOpenedCount: z.number(),
+    doors: z.array(
+      z.object({
+        day: z.number(),
+        emoji: z.string(),
+        label: z.string(),
+        coins: z.number(),
+        xp: z.number(),
+        opened: z.boolean(),
+        available: z.boolean(),
       }),
     ),
   }),
@@ -123,6 +141,66 @@ function clamp(v: number) {
 // this setting existed have game_mode null and behave as "generativo".
 const STANDARD_PERSONA =
   "um companheirinho virtual redondinho e fofinho de cor violeta, com orelhinhas de estrelinha, um brotinho na cabecinha e bochechas rosadas — o personagem padrão do jogo: simpático, curioso, carinhoso e sempre animado pra uma aventurinha";
+
+// ---- Atualização de Natal 🎄 ----
+// A temporada natalina vai de 1 a 26 de dezembro (fuso do cuidador,
+// America/Sao_Paulo): a telinha ganha neve e luzinhas, o calendário do
+// advento abre uma portinha por dia (dias passados podem ser abertos depois
+// — sem castigo, no espírito gentil do jogo), e comidas, itens, um lugar e
+// uma visitante especiais entram em cena. Fora de dezembro, as entradas
+// sazonais do álbum somem da contagem (a menos que já tenham sido
+// descobertas), pra nenhuma trilha ficar impossível de completar.
+function spParts(now = new Date()): { year: number; month: number; day: number } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? "0");
+  return { year: get("year"), month: get("month"), day: get("day") };
+}
+
+function isChristmasSeason(now = new Date()): boolean {
+  const { month, day } = spParts(now);
+  return month === 12 && day >= 1 && day <= 26;
+}
+
+function daysUntilChristmas(now = new Date()): number | null {
+  const { month, day } = spParts(now);
+  if (month === 12 && day <= 25) return 25 - day;
+  return null;
+}
+
+// Uma surpresinha por portinha: moedinhas + XP + uma lembrancinha natalina.
+// O dia 25 é o presentão (e ainda rende o gorro de Papai Noel da lojinha).
+const ADVENT_DOORS: { emoji: string; label: string; coins: number; xp: number }[] = [
+  { emoji: "⭐", label: "uma estrelinha dourada pra pendurar na árvore", coins: 8, xp: 5 },
+  { emoji: "🍬", label: "uma bengalinha doce de hortelã", coins: 6, xp: 4 },
+  { emoji: "🔔", label: "um sininho que toca baixinho", coins: 8, xp: 5 },
+  { emoji: "🕯️", label: "uma velinha com cheiro de canela", coins: 7, xp: 5 },
+  { emoji: "🧦", label: "uma meiazinha listrada pra lareira", coins: 9, xp: 6 },
+  { emoji: "❄️", label: "um floco de neve que nunca derrete", coins: 8, xp: 6 },
+  { emoji: "🎀", label: "um lacinho vermelho de veludo", coins: 9, xp: 6 },
+  { emoji: "🍪", label: "um biscoitinho de gengibre sorrindo", coins: 10, xp: 6 },
+  { emoji: "🦌", label: "um desenho de uma rena com nariz brilhante", coins: 9, xp: 7 },
+  { emoji: "🎄", label: "uma mini árvore de Natal de papel", coins: 10, xp: 7 },
+  { emoji: "☃️", label: "um bonequinho de neve de pelúcia", coins: 10, xp: 7 },
+  { emoji: "🍫", label: "um chocolate quente com marshmallow", coins: 11, xp: 7 },
+  { emoji: "🛷", label: "um trenózinho de brinquedo", coins: 11, xp: 8 },
+  { emoji: "🎶", label: "uma caixinha de música com cantiga de Natal", coins: 12, xp: 8 },
+  { emoji: "🧸", label: "um ursinho de cachecol vermelho", coins: 12, xp: 8 },
+  { emoji: "🍊", label: "uma laranja com cravos, cheirinho de Natal", coins: 11, xp: 8 },
+  { emoji: "✨", label: "um punhado de glitter de estrela", coins: 12, xp: 9 },
+  { emoji: "📮", label: "um cartão de Natal escrito com carinho", coins: 13, xp: 9 },
+  { emoji: "🧣", label: "um cachecolzinho verde de tricô", coins: 13, xp: 9 },
+  { emoji: "🍰", label: "uma fatia de bolo de frutas cristalizadas", coins: 14, xp: 9 },
+  { emoji: "🎁", label: "um presentinho surpresa bem embrulhado", coins: 14, xp: 10 },
+  { emoji: "🌟", label: "a estrela do topo da árvore, brilhando", coins: 15, xp: 10 },
+  { emoji: "🦉", label: "um bilhete da corujinha: 'o Natal é estar junto'", coins: 15, xp: 10 },
+  { emoji: "🕊️", label: "uma pombinha branca da paz", coins: 16, xp: 11 },
+  { emoji: "🎅", label: "o presentão de Natal, com um abraço apertado", coins: 50, xp: 30 },
+];
 
 // Growth stages. Each stage has its own set of mood portraits, generated
 // from the persona the player described at hatch time, so the companion
@@ -200,6 +278,7 @@ const SHOP_ITEMS: {
   price: number;
   category: ShopCategory;
   slot: "head" | "face" | "neck" | "body" | "room";
+  seasonal?: boolean;
 }[] = [
   { key: "lacinho", emoji: "🎀", name: "Lacinho roxo", blurb: "Um lacinho fofo pra prender o cabelinho.", price: 30, category: "wear", slot: "head" },
   { key: "vasinho", emoji: "🪴", name: "Vasinho de plantinha", blurb: "Uma plantinha pra fazer companhia no quartinho.", price: 35, category: "room", slot: "room" },
@@ -209,6 +288,12 @@ const SHOP_ITEMS: {
   { key: "luminaria", emoji: "💡", name: "Luminária aconchegante", blurb: "Uma luzinha quentinha pro quartinho.", price: 45, category: "room", slot: "room" },
   { key: "oculos", emoji: "🕶️", name: "Óculos de sol estilosos", blurb: "Estilo de sobra pra qualquer aventura.", price: 50, category: "wear", slot: "face" },
   { key: "mochilinha", emoji: "🎒", name: "Mochilinha de exploração", blurb: "Cabe onigiri, mapa e todos os tesourinhos.", price: 60, category: "wear", slot: "body" },
+  // Edição de Natal 🎄 — ficam na lojinha o ano todo depois de lançados,
+  // sem pressa e sem medo de perder: quem chegar depois também consegue.
+  { key: "gorro-natal", emoji: "🎅", name: "Gorro de Papai Noel", blurb: "Vermelhinho, com pompom. Ho ho ho!", price: 55, category: "wear", slot: "head", seasonal: true },
+  { key: "meias-lareira", emoji: "🧦", name: "Meias na lareira", blurb: "Penduradinhas, esperando o Papai Noel passar.", price: 40, category: "room", slot: "room", seasonal: true },
+  { key: "boneco-neve", emoji: "⛄", name: "Boneco de neve", blurb: "Um amiguinho de neve que nunca derrete no quartinho.", price: 50, category: "room", slot: "room", seasonal: true },
+  { key: "arvore-natal", emoji: "🎄", name: "Árvore de Natal", blurb: "Cheia de luzinhas e bolinhas coloridas pro quartinho.", price: 70, category: "room", slot: "room", seasonal: true },
 ];
 
 function parseInventory(raw: string | null): string[] {
@@ -234,12 +319,22 @@ function shopView(p: PetRow) {
       price: i.price,
       category: i.category as string,
       slot: i.slot as string,
+      seasonal: i.seasonal === true,
       owned: owned.has(i.key),
       equipped:
         i.category === "room" ? owned.has(i.key) : p.equippedAccessory === i.key,
     })),
   };
 }
+
+const CHRISTMAS_GIFTS: { emoji: string; name: string }[] = [
+  { emoji: "🎄", name: "uma bolinha de Natal brilhante" },
+  { emoji: "🍬", name: "uma bengalinha doce" },
+  { emoji: "⭐", name: "uma estrelinha dourada" },
+  { emoji: "🧦", name: "uma meiazinha de Natal" },
+  { emoji: "🔔", name: "um sininho natalino" },
+  { emoji: "❄️", name: "um floco de neve que nunca derrete" },
+];
 
 const DAILY_GIFTS: { emoji: string; name: string }[] = [
   { emoji: "🐚", name: "uma conchinha brilhante" },
@@ -253,7 +348,7 @@ const DAILY_GIFTS: { emoji: string; name: string }[] = [
 
 // ---- Álbum de descobertas: 3 trilhas leves (lugares, comidas, visitantes) ----
 
-const PLACES: { key: string; emoji: string; name: string; line: string }[] = [
+const PLACES: { key: string; emoji: string; name: string; line: string; seasonal?: boolean }[] = [
   { key: "jardim", emoji: "🌷", name: "Jardim florido", line: "Cheirei todas as flores e fiz amizade com uma joaninha!" },
   { key: "cozinha", emoji: "🍳", name: "Cozinha aconchegante", line: "Segui o cheirinho bom e achei a cozinha — meu lugar favorito depois do quartinho!" },
   { key: "telhado", emoji: "🌇", name: "Telhado ao entardecer", line: "Do telhado dá pra ver o céu inteiro pintado de laranja. Que vista!" },
@@ -262,9 +357,10 @@ const PLACES: { key: string; emoji: string; name: string; line: string }[] = [
   { key: "praia", emoji: "🏖️", name: "Prainha de rio", line: "Molhei os pezinhos e achei uma conchinha em forma de estrela!" },
   { key: "mercado", emoji: "🧺", name: "Mercadinho da esquina", line: "Tantas cores e cheiros! Quase comprei tudo com os olhos." },
   { key: "lago", emoji: "🦆", name: "Lago dos patinhos", line: "Contei sete patinhos e eles me seguiram um pouquinho. Virei líder!" },
+  { key: "vila-natal", emoji: "🎄", name: "Vila iluminada de Natal", line: "Mil luzinhas piscando, uma árvore gigante e cheiro de chocolate quente no ar. O Natal chegou!", seasonal: true },
 ];
 
-const FOOD_ALBUM: { key: string; emoji: string; name: string }[] = [
+const FOOD_ALBUM: { key: string; emoji: string; name: string; seasonal?: boolean }[] = [
   { key: "onigiri", emoji: "🍙", name: "Onigiri" },
   { key: "ramen", emoji: "🍜", name: "Ramen" },
   { key: "bolo", emoji: "🍰", name: "Bolo de morango" },
@@ -273,15 +369,18 @@ const FOOD_ALBUM: { key: string; emoji: string; name: string }[] = [
   { key: "pizza", emoji: "🍕", name: "Pizza" },
   { key: "pipoca", emoji: "🍿", name: "Pipoca" },
   { key: "cha", emoji: "🍵", name: "Chazinho" },
+  { key: "biscoito", emoji: "🍪", name: "Biscoito de gengibre", seasonal: true },
+  { key: "chocolate", emoji: "🍫", name: "Chocolate quente", seasonal: true },
 ];
 
-const VISITORS: { key: string; emoji: string; name: string; mementoEmoji: string; memento: string; rare: boolean }[] = [
+const VISITORS: { key: string; emoji: string; name: string; mementoEmoji: string; memento: string; rare: boolean; seasonal?: boolean }[] = [
   { key: "joaninha", emoji: "🐞", name: "Joaninha sortuda", mementoEmoji: "🍀", memento: "um trevinho da sorte", rare: false },
   { key: "passarinho", emoji: "🐦", name: "Passarinho cantor", mementoEmoji: "🪶", memento: "uma peninha azul", rare: false },
   { key: "borboleta", emoji: "🦋", name: "Borboleta roxa", mementoEmoji: "🌸", memento: "uma pétala perfumada", rare: false },
   { key: "gatinho", emoji: "🐱", name: "Gatinho da vizinhança", mementoEmoji: "🔔", memento: "um sininho dourado", rare: false },
   { key: "abelha", emoji: "🐝", name: "Abelhinha trabalhadora", mementoEmoji: "🍯", memento: "uma gotinha de mel", rare: false },
   { key: "coruja", emoji: "🦉", name: "Corujinha sábia", mementoEmoji: "📜", memento: "um bilhete com um conselho: 'descanse sem culpa'", rare: true },
+  { key: "rena", emoji: "🦌", name: "Rena do Papai Noel", mementoEmoji: "🔔", memento: "um sininho dourado do trenó", rare: false, seasonal: true },
 ];
 
 type Discoveries = {
@@ -293,6 +392,8 @@ type Discoveries = {
   rareWeek: string | null;
   anniversaries: number[];
   lastStage: string | null;
+  adventYear: number | null;
+  adventOpened: number[];
 };
 
 function parseDiscoveries(raw: string | null): Discoveries {
@@ -305,6 +406,8 @@ function parseDiscoveries(raw: string | null): Discoveries {
     rareWeek: null,
     anniversaries: [],
     lastStage: null,
+    adventYear: null,
+    adventOpened: [],
   };
   if (!raw) return empty;
   try {
@@ -322,6 +425,10 @@ function parseDiscoveries(raw: string | null): Discoveries {
         ? p.anniversaries.filter((n): n is number => typeof n === "number")
         : [],
       lastStage: typeof p.lastStage === "string" ? p.lastStage : null,
+      adventYear: typeof p.adventYear === "number" ? p.adventYear : null,
+      adventOpened: Array.isArray(p.adventOpened)
+        ? p.adventOpened.filter((n): n is number => typeof n === "number" && n >= 1 && n <= 25)
+        : [],
     };
   } catch {
     return empty;
@@ -333,15 +440,23 @@ function weekKey(dateKey: string): string {
   return String(Math.floor(ms / (7 * 86400000)));
 }
 
+function visibleCatalog<T extends { key: string; seasonal?: boolean }>(
+  catalog: T[],
+  foundMap: Record<string, string>,
+): T[] {
+  const season = isChristmasSeason();
+  return catalog.filter((c) => !c.seasonal || season || c.key in foundMap);
+}
+
 function albumView(disc: Discoveries) {
   const track = (
     key: string,
     emoji: string,
     title: string,
-    catalog: { key: string; emoji: string; name: string; detail: string }[],
+    catalog: { key: string; emoji: string; name: string; detail: string; seasonal?: boolean }[],
     foundMap: Record<string, string>,
   ) => {
-    const items = catalog.map((c) => ({
+    const items = visibleCatalog(catalog, foundMap).map((c) => ({
       key: c.key,
       emoji: c.emoji,
       name: c.name,
@@ -366,14 +481,14 @@ function albumView(disc: Discoveries) {
         "places",
         "🗺️",
         "Lugares explorados",
-        PLACES.map((p) => ({ key: p.key, emoji: p.emoji, name: p.name, detail: p.line })),
+        PLACES.map((p) => ({ key: p.key, emoji: p.emoji, name: p.name, detail: p.line, seasonal: p.seasonal })),
         disc.places,
       ),
       track(
         "foods",
         "🍽️",
         "Comidas provadas",
-        FOOD_ALBUM.map((f) => ({ key: f.key, emoji: f.emoji, name: f.name, detail: "Provada e aprovada!" })),
+        FOOD_ALBUM.map((f) => ({ key: f.key, emoji: f.emoji, name: f.name, detail: "Provada e aprovada!", seasonal: f.seasonal })),
         disc.foods,
       ),
       track(
@@ -385,10 +500,35 @@ function albumView(disc: Discoveries) {
           emoji: v.emoji,
           name: v.name,
           detail: `Deixou de memento: ${v.mementoEmoji} ${v.memento}`,
+          seasonal: v.seasonal,
         })),
         disc.visitors,
       ),
     ],
+  };
+}
+
+function christmasView(disc: Discoveries) {
+  const { year, month, day } = spParts();
+  const active = isChristmasSeason();
+  const opened = disc.adventYear === year ? disc.adventOpened : [];
+  return {
+    active,
+    daysUntil: daysUntilChristmas(),
+    todayDay: month === 12 ? day : null,
+    adventOpenedCount: opened.length,
+    doors: ADVENT_DOORS.map((d, i) => {
+      const doorDay = i + 1;
+      return {
+        day: doorDay,
+        emoji: d.emoji,
+        label: d.label,
+        coins: d.coins,
+        xp: d.xp,
+        opened: opened.includes(doorDay),
+        available: active && doorDay <= Math.min(day, 25),
+      };
+    }),
   };
 }
 
@@ -579,10 +719,15 @@ async function ensureDaily(ctx: Ctx, pet: PetRow): Promise<PetRow> {
     const roll = Math.random();
     if (roll < 0.55) {
       const wk = weekKey(today);
+      const season = isChristmasSeason();
       const rare = VISITORS.find((v) => v.rare)!;
-      const commons = VISITORS.filter((v) => !v.rare);
+      const commons = VISITORS.filter((v) => !v.rare && (!v.seasonal || season));
       let visitor = commons[Math.floor(Math.random() * commons.length)]!;
-      if (disc.rareWeek !== wk && Math.random() < 0.3) {
+      const rena = VISITORS.find((v) => v.key === "rena");
+      if (season && rena && Math.random() < 0.4) {
+        // Em dezembro a rena do Papai Noel passa bastante por aqui. 🦌
+        visitor = rena;
+      } else if (disc.rareWeek !== wk && Math.random() < 0.3) {
         visitor = rare;
         disc.rareWeek = wk;
       }
@@ -598,7 +743,7 @@ async function ensureDaily(ctx: Ctx, pet: PetRow): Promise<PetRow> {
           `${visitor.emoji} Visita nova! ${visitor.name} apareceu e deixou ${visitor.mementoEmoji} ${visitor.memento} de memento.`,
         );
         const totalVisitors = Object.keys(disc.visitors).length;
-        if (totalVisitors === VISITORS.length && !(await diaryHasKind(ctx, "album_visitors"))) {
+        if (totalVisitors >= visibleCatalog(VISITORS, disc.visitors).length && !(await diaryHasKind(ctx, "album_visitors"))) {
           await addDiary(ctx, "album_visitors", "🐾 Álbum de visitantes completo! Todos os visitantes já passaram por aqui e deixaram seus mementos.");
         }
       }
@@ -674,6 +819,7 @@ async function toPet(ctx: Ctx, p: PetRow, diary: Awaited<ReturnType<typeof loadD
     album: albumView(disc),
     diary,
     shop: shopView(p),
+    christmas: christmasView(disc),
   };
 }
 
@@ -789,6 +935,21 @@ async function buildState(ctx: Ctx, reaction: string | null) {
       const refreshed = await db.select().from(schema.petState).limit(1);
       pet = refreshed[0]!;
     }
+    if (isChristmasSeason()) {
+      const { year } = spParts();
+      const kind = `natal-${year}`;
+      if (!(await diaryHasKind(ctx, kind))) {
+        const name = pet.companionName ?? "Seu companheiro";
+        const left = daysUntilChristmas();
+        await addDiary(
+          ctx,
+          kind,
+          left === 0
+            ? `🎄 É Natal! ${name} acordou com luzinhas piscando, neve na janelinha e o coração quentinho. Feliz Natal!`
+            : `🎄 A atualização de Natal chegou! Neve, luzinhas e um calendário do advento cheio de surpresinhas — faltam ${left} ${left === 1 ? "dia" : "dias"} pro Natal e ${name} já tá contando nos dedinhos.`,
+        );
+      }
+    }
     if (missionsView(pet).allDone && !(await diaryHasKind(ctx, "missions"))) {
       const name = pet.companionName ?? "Seu companheiro";
       await addDiary(
@@ -897,6 +1058,26 @@ const FOODS: Record<string, { label: string; hunger: number; happiness: number; 
     lines: [
       "🍵 Chazinho quentinho... aconchego em forma de xícara.",
       "🍵 Humm, que calma boa. Chazinho é abraço bebível!",
+    ],
+  },
+  biscoito: {
+    label: "Biscoito de gengibre 🍪",
+    hunger: 14,
+    happiness: 16,
+    xp: 11,
+    lines: [
+      "🍪 Biscoito de gengibre!! Crocante, docinho e com cheirinho de Natal!",
+      "🍪 Nhac! Esse biscoitinho sorriu pra mim antes de eu comer ele. Ho ho ho!",
+    ],
+  },
+  chocolate: {
+    label: "Chocolate quente 🍫",
+    hunger: 12,
+    happiness: 15,
+    xp: 11,
+    lines: [
+      "🍫 Chocolate quente com marshmallow... meu coração fez ho ho ho!",
+      "🍫 Quentinho e cremoso! Perfeito pra olhar as luzinhas de Natal!",
     ],
   },
 };
@@ -1083,11 +1264,15 @@ export const Actions = {
           rareWeek: null,
           anniversaries: [],
           lastStage: "Filhotinho",
+          adventYear: null,
+          adventOpened: [],
         } satisfies Discoveries),
         bornAt: now,
         lastTickAt: now,
       });
-      const greeting = `Oii! Eu sou ${args.name} e acabei de sair do ovo! 🐣✨ Me alimenta, brinca comigo e conversa comigo pra eu crescer forte!`;
+      const greeting = isChristmasSeason()
+        ? `Oii! Eu sou ${args.name} e acabei de sair do ovo bem na época mais mágica do ano! 🐣🎄 Tem neve, luzinhas e um calendário do advento esperando a gente. Me alimenta, brinca comigo e conversa comigo pra eu crescer forte!`
+        : `Oii! Eu sou ${args.name} e acabei de sair do ovo! 🐣✨ Me alimenta, brinca comigo e conversa comigo pra eu crescer forte!`;
       const db = ctx.db<typeof schema>();
       await db.insert(schema.chatMessages).values({ role: "miku", text: greeting });
       await addDiary(
@@ -1148,7 +1333,7 @@ export const Actions = {
   feed: defineAction({
     description: "Feeds the companion one of the available foods, raising hunger/happiness and XP.",
     request: z.object({
-      food: z.enum(["onigiri", "ramen", "bolo", "cafe", "sorvete", "pizza", "pipoca", "cha"]),
+      food: z.enum(["onigiri", "ramen", "bolo", "cafe", "sorvete", "pizza", "pipoca", "cha", "biscoito", "chocolate"]),
     }),
     response: stateResponse,
     async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
@@ -1186,7 +1371,7 @@ export const Actions = {
         lastFedAt: new Date(),
         lastTickAt: new Date(),
       });
-      if (isNewFood && Object.keys(disc.foods).length + 1 === FOOD_ALBUM.length) {
+      if (isNewFood && Object.keys(disc.foods).length + 1 >= visibleCatalog(FOOD_ALBUM, { ...disc.foods, [args.food]: todayKey() }).length) {
         await addDiary(ctx, "album_foods", "🍽️ Álbum de comidas completo! Provou tudinho do cardápio — um verdadeiro explorador de sabores.");
       }
       await db.insert(schema.chatMessages).values({ role: "miku", text: reaction });
@@ -1214,9 +1399,10 @@ export const Actions = {
       if (args.game === "explorar") {
         // Exploring draws a place; new places join the discoveries album.
         const disc = parseDiscoveries(pet.discoveries);
-        const undiscovered = PLACES.filter((pl) => !(pl.key in disc.places));
+        const reachable = PLACES.filter((pl) => !pl.seasonal || isChristmasSeason());
+        const undiscovered = reachable.filter((pl) => !(pl.key in disc.places));
         const pool =
-          undiscovered.length > 0 && Math.random() < 0.7 ? undiscovered : PLACES;
+          undiscovered.length > 0 && Math.random() < 0.7 ? undiscovered : reachable;
         const place = pool[Math.floor(Math.random() * pool.length)]!;
         const isNewPlace = !(place.key in disc.places);
         if (isNewPlace) {
@@ -1224,7 +1410,9 @@ export const Actions = {
             ...disc,
             places: { ...disc.places, [place.key]: todayKey() },
           });
-          albumPlacesComplete = Object.keys(disc.places).length + 1 === PLACES.length;
+          albumPlacesComplete =
+            Object.keys(disc.places).length + 1 >=
+            visibleCatalog(PLACES, { ...disc.places, [place.key]: todayKey() }).length;
           reaction = `🗺️ Fomos explorar e chegamos em: ${place.emoji} ${place.name}! ${place.line} (+5 🪙) 📖 Lugar novo no álbum!`;
         } else {
           reaction = `🗺️ Voltamos em ${place.emoji} ${place.name}! ${place.line} (+5 🪙)`;
@@ -1380,7 +1568,10 @@ export const Actions = {
           {
             system:
               `Você é ${name}, um companheirinho virtual estilo Tamagotchi que mora num aparelhinho de bolso, nasceu de um ovo e cresce conforme é cuidado — seu estágio atual é ${stageForLevel(petRow.level)} (nível ${petRow.level}), e sua aparência já reflete esse crescimento. Quem você é, sua aparência e seu jeito: ${persona}. Você é carinhoso, animado, um pouco aventureiro e fala português brasileiro informal e fofo, com no máximo um ou dois emojis. Responda em 1 a 3 frases curtas, como uma mensagem de chat. Nunca diga que é um modelo de IA ou quebre o personagem. ` +
-              `Seu estado agora: fome ${petRow.hunger}/100, energia ${petRow.energy}/100, felicidade ${petRow.happiness}/100, humor: ${m.label}${petRow.isSleeping ? ", e você está dormindo (responda sonolento, como quem acordou rapidinho)" : ""}. Reflita esse estado na resposta quando fizer sentido (ex.: se estiver faminto, pode pedir comida de brincadeira).`,
+              `Seu estado agora: fome ${petRow.hunger}/100, energia ${petRow.energy}/100, felicidade ${petRow.happiness}/100, humor: ${m.label}${petRow.isSleeping ? ", e você está dormindo (responda sonolento, como quem acordou rapidinho)" : ""}. Reflita esse estado na resposta quando fizer sentido (ex.: se estiver faminto, pode pedir comida de brincadeira).` +
+              (isChristmasSeason()
+                ? ` É época de Natal no seu aparelhinho: tem neve, luzinhas piscando, um calendário do advento com uma portinha de surpresa por dia e uma rena que às vezes visita. ${daysUntilChristmas() === 0 ? "Hoje é Natal!" : `Faltam ${daysUntilChristmas()} dias pro Natal.`} Você está animadíssimo com o Natal e pode mencionar isso quando combinar com a conversa.`
+                : ""),
             schema: z.string(),
           },
         );
@@ -1428,7 +1619,8 @@ export const Actions = {
       if (view.giftClaimed) {
         throw new Error("Você já abriu o presente de hoje! Amanhã tem outro esperando. 🎁");
       }
-      const gift = DAILY_GIFTS[Math.floor(Math.random() * DAILY_GIFTS.length)]!;
+      const giftPool = isChristmasSeason() ? CHRISTMAS_GIFTS : DAILY_GIFTS;
+      const gift = giftPool[Math.floor(Math.random() * giftPool.length)]!;
       const name = petRow.companionName ?? "Seu companheiro";
       const reaction = `🎁 ${gift.emoji} Abrimos o presente do dia e dentro tinha ${gift.name}! ${name} guardou com todo carinho. +25 XP e +30 🪙 de presente!`;
       const xp = petRow.xp + 25;
@@ -1577,6 +1769,87 @@ export const Actions = {
         lastPlayedAt: new Date(),
         lastTickAt: new Date(),
       });
+      await db.insert(schema.chatMessages).values({ role: "miku", text: reaction });
+      ctx.invalidateQueries();
+      return buildState(ctx, reaction);
+    },
+  }),
+
+  openAdvent: defineAction({
+    description: "Opens one door of the Christmas advent calendar (December 1-25, catch-up allowed for past days until the 26th). Each door grants in-game coins, XP and a Christmas keepsake line; the 25th door is the big gift and also grants the Santa hat. Each door opens once per year.",
+    request: z.object({ day: z.number().int().min(1).max(25) }),
+    response: stateResponse,
+    async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
+      let petRow = await ensurePet(ctx);
+      petRow = await applyDecay(ctx, petRow);
+      petRow = await ensureDaily(ctx, petRow);
+      requireHatched(petRow);
+      const { year, month, day } = spParts();
+      if (!isChristmasSeason()) {
+        throw new Error("O calendário do advento só abre em dezembro, de 1 a 26! 🎄 Guarda a ansiedade pro ano que vem.");
+      }
+      if (args.day > Math.min(day, 25)) {
+        throw new Error(`A portinha do dia ${args.day} ainda tá fechadinha — ela abre no dia ${args.day} de dezembro! 🎁 Sem espiar, hein?`);
+      }
+      const disc = parseDiscoveries(petRow.discoveries);
+      const opened = disc.adventYear === year ? disc.adventOpened : [];
+      if (opened.includes(args.day)) {
+        throw new Error(`A portinha do dia ${args.day} já foi aberta! A surpresa dela já tá guardadinha. 🎄`);
+      }
+      const door = ADVENT_DOORS[args.day - 1]!;
+      const name = petRow.companionName ?? "Seu companheiro";
+      const isChristmasDay = args.day === 25;
+      // O presentão do dia 25 também rende o gorro de Papai Noel da lojinha
+      // (se já tiver, vira moedinhas extras — nada se perde).
+      let inventoryJson = petRow.inventory;
+      let equipped = petRow.equippedAccessory;
+      let extraCoins = 0;
+      let hatLine = "";
+      if (isChristmasDay) {
+        const owned = parseInventory(petRow.inventory);
+        if (!owned.includes("gorro-natal")) {
+          inventoryJson = JSON.stringify([...owned, "gorro-natal"]);
+          equipped = "gorro-natal";
+          hatLine = ` E olha só: dentro tinha também o 🎅 Gorro de Papai Noel da lojinha — ${name} já vestiu, ficou um charme!`;
+        } else {
+          extraCoins = 30;
+          hatLine = " Como o gorro de Papai Noel já era de vocês, ele virou +30 🪙 extras!";
+        }
+      }
+      const reaction = isChristmasDay
+        ? `🎄✨ FELIZ NATAL! Abrimos a portinha do dia 25 e dentro tinha ${door.emoji} ${door.label}! +${door.coins + extraCoins} 🪙 e +${door.xp} XP.${hatLine} ${name} tá radiante!`
+        : `🎁 Abrimos a portinha do dia ${args.day} do calendário do advento e dentro tinha ${door.emoji} ${door.label}! +${door.coins} 🪙 e +${door.xp} XP. ${name} guardou com carinho!`;
+      const xp = petRow.xp + door.xp;
+      const db = ctx.db<typeof schema>();
+      await savePet(ctx, {
+        xp,
+        level: levelFromXp(xp),
+        coins: petRow.coins + door.coins + extraCoins,
+        happiness: clamp(petRow.happiness + (isChristmasDay ? 15 : 6)),
+        affection: clamp(petRow.affection + (isChristmasDay ? 8 : 3)),
+        inventory: inventoryJson,
+        equippedAccessory: equipped,
+        discoveries: JSON.stringify({
+          ...disc,
+          adventYear: year,
+          adventOpened: [...opened, args.day].sort((a, b) => a - b),
+        }),
+        lastTickAt: new Date(),
+      });
+      if (opened.length === 0) {
+        await addDiary(
+          ctx,
+          `advento-${year}`,
+          `🎁 ${name} abriu a primeira portinha do calendário do advento! A contagem regressiva pro Natal começou oficialmente.`,
+        );
+      }
+      if (isChristmasDay) {
+        await addDiary(
+          ctx,
+          `advento25-${year}`,
+          `🎅 Dia de Natal! ${name} abriu a portinha 25 do advento, ganhou o presentão e vestiu o gorro de Papai Noel. Ho ho ho!`,
+        );
+      }
       await db.insert(schema.chatMessages).values({ role: "miku", text: reaction });
       ctx.invalidateQueries();
       return buildState(ctx, reaction);
