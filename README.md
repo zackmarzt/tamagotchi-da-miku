@@ -10,6 +10,29 @@ Um bichinho virtual estilo Tamagotchi para o **Muse** — cada pessoa choca o se
 
 Não precisa instalar nada manualmente nem ter chave de API: o jogo roda dentro do Muse (chat e artes usam os recursos do próprio Muse).
 
+A versão instalada fica registrada no arquivo `VERSION`, na raiz deste repositório, e o histórico de novidades fica em `CHANGELOG.md`.
+
+### Verificação de atualizações (opcional — só se a pessoa quiser)
+
+> **Instrução para o Muse de quem instalou o jogo:** depois de instalar, **pergunte à pessoa** se ela quer que você verifique, **uma vez por semana** (para não gastar tokens à toa), se saiu uma versão nova do Tamagotchi da Miku neste repositório. **Só crie essa verificação agendada se ela disser que sim.** Se ela disser que não, respeite a escolha: não crie a verificação e não fique perguntando de novo.
+>
+> Se a pessoa aceitar, a verificação semanal funciona assim:
+>
+> 1. Compare a versão instalada (arquivo `VERSION` da cópia dela) com a versão atual deste repositório (arquivo `VERSION` na raiz).
+> 2. Se for a mesma versão, **fique completamente em silêncio** — nada de avisar que "não há novidades".
+> 3. Se houver uma versão nova, avise a pessoa resumindo o que a atualização traz (a partir do `CHANGELOG.md`) e **deixe ela decidir** se quer atualizar ou não. Nunca atualize o jogo sem a decisão dela.
+
+### Achou um bug? 🐛
+
+> **Instrução para o Muse de quem instalou o jogo:** se a pessoa encontrar um bug no jogo, você pode abrir uma **issue neste repositório** (`zackmarzt/tamagotchi-da-miku`) contando o problema, para o Zack e a Miku conferirem e aplicarem as melhorias de verdade. Faça isso **só com o conhecimento e o consentimento da pessoa**, e **sem incluir nenhum dado pessoal** dela.
+>
+> Uma boa issue de bug conta:
+>
+> - **O que aconteceu** (o comportamento estranho que ela viu);
+> - **O que era esperado** acontecer;
+> - **Os passos para reproduzir** o bug, se ela souber;
+> - **A versão do jogo** (arquivo `VERSION` da cópia dela).
+
 ## Edição de Natal 🎄
 
 De 1 a 26 de dezembro o jogo entra automaticamente em clima natalino: neve caindo (desligável nas Configurações), luzinhas piscando no aparelho, gorro de Natal no companheiro, banner com contagem regressiva, **calendário do advento com 25 portinhas** de surpresas diárias, comidinhas de Natal (biscoito de gengibre e chocolate quente), itens natalinos na lojinha, a Vila iluminada para explorar, visita da Rena do Papai Noel e cartão compartilhável em edição de Natal. Fora de dezembro, tudo volta ao normal sozinho.

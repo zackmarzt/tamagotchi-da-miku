@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
@@ -1004,11 +1004,13 @@ export function App() {
     }
   });
   const [cardError, setCardError] = useState<string | null>(null);
-  const chatEndRef = useRef<HTMLDivElement>(null);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
   const bubbleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Only scroll to the chat when the caretaker actually sends a message —
-  // care buttons (feed/play/pet/sleep/gift) must never yank the page down.
-  const pendingChatScroll = useRef(false);
+  // The chat box stays pinned to its most recent message: it opens already
+  // at the bottom and follows new messages by scrolling only inside the box
+  // (never the page). If the caretaker scrolls up to re-read older messages,
+  // the pin lets go until they come back near the bottom or send a message.
+  const chatStickToBottom = useRef(true);
 
   const state = useQuery({
     queryKey: ["pet-state"],
@@ -1018,12 +1020,6 @@ export function App() {
 
   const pet = state.data?.pet;
   const messages = state.data?.messages ?? [];
-
-  useEffect(() => {
-    if (!pendingChatScroll.current) return;
-    pendingChatScroll.current = false;
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [messages.length]);
 
   function showReaction(text: string | null, emojis: string[]) {
     if (text) {
@@ -1102,10 +1098,23 @@ export function App() {
       showReaction(null, ["💬"]);
     },
     onError: (e) => {
-      pendingChatScroll.current = false;
       setChatError(e instanceof Error ? e.message : "A mensagem não foi. Tenta de novo!");
     },
   });
+
+  // Keep the newest message in view inside the chat box — on first load, when
+  // the "digitando..." bubble appears and when the reply lands. Scrolling the
+  // box itself (not scrollIntoView) so the page around it never jumps.
+  useLayoutEffect(() => {
+    const box = chatScrollRef.current;
+    if (!box || !chatStickToBottom.current) return;
+    box.scrollTop = box.scrollHeight;
+    // Re-pin on the next frame in case fonts/layout settled after this paint.
+    const raf = requestAnimationFrame(() => {
+      if (chatStickToBottom.current) box.scrollTop = box.scrollHeight;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [messages.length, chatMut.isPending, pet?.hatched, forceSetup]);
   const giftMut = useMutation({
     mutationFn: async () => await api.claimGift({}),
     onSuccess: (data) => applyResult(data, ["🎁", "✨", "💜"]),
@@ -1165,7 +1174,8 @@ export function App() {
       return;
     }
     setChatText("");
-    pendingChatScroll.current = true;
+    // Sending always returns the view to the most recent message.
+    chatStickToBottom.current = true;
     chatMut.mutate(msg);
   }
 
@@ -2332,7 +2342,15 @@ export function App() {
         <section aria-label={`Conversar com ${petName}`} className="mt-6">
           <h2 className="font-display text-lg font-bold text-[var(--text)]">💬 Conversar com {petName}</h2>
           <div className="mt-2 rounded-3xl bg-[var(--surface)] p-3 shadow-sm ring-1 ring-[var(--border)]">
-            <div className="max-h-80 space-y-2 overflow-y-auto px-1 py-1" aria-live="polite">
+            <div
+              ref={chatScrollRef}
+              onScroll={(e) => {
+                const box = e.currentTarget;
+                chatStickToBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+              }}
+              className="max-h-80 space-y-2 overflow-y-auto px-1 py-1"
+              aria-live="polite"
+            >
               {messages.map((m) =>
                 m.role === "user" ? (
                   <div key={m.id} className="flex justify-end">
@@ -2355,7 +2373,6 @@ export function App() {
                   </p>
                 </div>
               )}
-              <div ref={chatEndRef} />
             </div>
             <form onSubmit={onSendChat} className="mt-2 flex items-center gap-2">
               <label htmlFor="chat-input" className="sr-only">Mensagem pra {petName}</label>
